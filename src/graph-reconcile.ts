@@ -18,9 +18,10 @@ export interface WorkerTopology {
   edges:GraphEdge[];
 }
 
-export function sameWorkerTopology(currentNodes:GraphNode[],currentEdges:GraphEdge[],nextNodes:GraphNode[],nextEdges:GraphEdge[]):boolean{
-  const nodeKeys=(nodes:GraphNode[])=>nodes.filter(node=>node.visible).map(node=>`${node.id}\0${node.radius}`).sort();
-  const edgeKeys=(nodes:GraphNode[],edges:GraphEdge[])=>{const ids=new Set(nodes.filter(node=>node.visible).map(node=>node.id));return edges.filter(edge=>ids.has(edge.source)&&ids.has(edge.target)).map(edge=>`${edge.source}\0${edge.target}`).sort()};
+export function sameWorkerTopology(currentNodes:GraphNode[],currentEdges:GraphEdge[],nextNodes:GraphNode[],nextEdges:GraphEdge[],includeHidden=false):boolean{
+  const included=(node:GraphNode)=>includeHidden||node.visible;
+  const nodeKeys=(nodes:GraphNode[])=>nodes.filter(included).map(node=>`${node.id}\0${node.radius}`).sort();
+  const edgeKeys=(nodes:GraphNode[],edges:GraphEdge[])=>{const ids=new Set(nodes.filter(included).map(node=>node.id));return edges.filter(edge=>ids.has(edge.source)&&ids.has(edge.target)).map(edge=>`${edge.source}\0${edge.target}`).sort()};
   const currentNodeKeys=nodeKeys(currentNodes),nextNodeKeys=nodeKeys(nextNodes),currentEdgeKeys=edgeKeys(currentNodes,currentEdges),nextEdgeKeys=edgeKeys(nextNodes,nextEdges);
   return currentNodeKeys.length===nextNodeKeys.length&&currentNodeKeys.every((key,index)=>key===nextNodeKeys[index])&&currentEdgeKeys.length===nextEdgeKeys.length&&currentEdgeKeys.every((key,index)=>key===nextEdgeKeys[index]);
 }
@@ -32,7 +33,8 @@ export function prepareWorkerTopology(
   survivingIds:ReadonlySet<string>,
   storedSeeds:Readonly<Record<string,GraphPoint>>={},
   random:()=>number=Math.random,
-  collisionScale=1,
+  collisionScale: number | ((node:GraphNode) => number) = 1,
+  updateModelDegrees = true,
 ):WorkerTopology {
   const activeIds=new Set(activeNodes.map(node=>node.id));
   const edges=modelEdges.filter(edge=>activeIds.has(edge.source)&&activeIds.has(edge.target));
@@ -65,7 +67,7 @@ export function prepareWorkerTopology(
   }
   return{
     edges,
-    nodes:activeNodes.map(node=>{const activeDegree=degree.get(node.id)??0;node.degree=activeDegree;const radius=Math.max(4,node.radius*collisionScale);return survivingIds.has(node.id)
+    nodes:activeNodes.map(node=>{const activeDegree=degree.get(node.id)??0;if(updateModelDegrees)node.degree=activeDegree;const radius=Math.max(4,typeof collisionScale==="number"?node.radius*collisionScale:collisionScale(node));return survivingIds.has(node.id)
       ?{id:node.id,preserve:true,degree:activeDegree,radius}
       :{id:node.id,preserve:false,x:node.x,y:node.y,degree:activeDegree,radius}}),
   };

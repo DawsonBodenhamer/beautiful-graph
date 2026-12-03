@@ -1,5 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { normalizeDisplay } from "../src/defaults.ts";
+
+test("old display settings and presets lose the obsolete focus option and keep explicit values",()=>{
+  const legacy={recenterOnFocus:true,labelOpacity:.72,labelShadowIntensity:1.6};
+  assert.deepEqual([normalizeDisplay(undefined).labelOpacity,normalizeDisplay(undefined).labelShadowIntensity,normalizeDisplay(undefined).labelSize],[.5,1.2,1]);
+  const settings=normalizeDisplay(legacy);
+  assert.equal(Object.hasOwn(settings,"recenterOnFocus"),false);
+  assert.equal(settings.labelOpacity,.72);
+  assert.equal(settings.labelShadowIntensity,1.6);
+  assert.equal(settings.labelSize,1);
+  assert.equal(normalizeDisplay({labelSize:.2}).labelSize,.5);
+  assert.equal(normalizeDisplay({labelSize:3}).labelSize,2);
+});
 import { migrateV2Settings, resolveLegacyPanelGeometry, storedNodeCount, V2_SETTINGS_VERSION } from "../src/settings-migration.ts";
 import { DEFAULT_FORCES } from "../src/defaults.ts";
 import type { BeautifulGraphSettings } from "../src/types.ts";
@@ -21,8 +34,8 @@ test("V1 upgrade resets physics, presets, and stored positions while preserving 
 test("V2 settings retain compatible presets and strip dormant force fields",()=>{
   const settings={forces:{center:.2,repel:4,link:.3,distance:120,rootLinkForce:8},forcePresets:{clean:{center:.4,repel:6,link:.5,distance:180},mixed:{center:.6,repel:7,link:.2,distance:90,siblingLinkForce:3}},storedNodeCount:99} as unknown as BeautifulGraphSettings;
   assert.equal(migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES),true);
-  assert.deepEqual(settings.forces,{center:.2,repel:4,link:.3,distance:120});
-  assert.deepEqual(settings.forcePresets,{clean:{center:.4,repel:6,link:.5,distance:180},mixed:{center:.6,repel:7,link:.2,distance:90}});
+  assert.deepEqual(settings.forces,{center:.2,repel:4,link:.3,distance:120,aspect:1});
+  assert.deepEqual(settings.forcePresets,{clean:{center:.4,repel:6,link:.5,distance:180,aspect:1},mixed:{center:.6,repel:7,link:.2,distance:90,aspect:1}});
   assert.equal(settings.storedNodeCount,15);
   assert.equal(migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES),false);
 });

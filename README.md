@@ -48,6 +48,7 @@ That structure is exactly what Beautiful Graph is designed to reveal.
 - Top-level directories can become color-coded Groups automatically.
 - **Beautiful Default** reserves stable semantic colors and icons for `dev`, `outputs`, `raw`, and `wiki`.
 - The vault root, Group indexes, ordinary notes, and uncategorized notes each retain a distinct visual role.
+- Keep imported reference collections out of the graph while your own notes remain visible.
 
 The result is a graph where the shape of the wiki is visible—not merely the links between files.
 

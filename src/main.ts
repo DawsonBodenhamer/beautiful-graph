@@ -2,7 +2,7 @@ import { Menu, normalizePath, Notice, Plugin, TFolder } from "obsidian";
 import { BeautifulGraphView, BEAUTIFUL_GRAPH_VIEW } from "./graph-view";
 import { BeautifulGraphSettingTab } from "./settings";
 import type { BeautifulGraphData, BeautifulGraphSettings } from "./types";
-import { DEFAULT_AMBIENCE, DEFAULT_DISPLAY, DEFAULT_FORCES } from "./defaults";
+import { DEFAULT_AMBIENCE, DEFAULT_DISPLAY, DEFAULT_FORCES, normalizeDisplay } from "./defaults";
 import { defaultGroupIcon, GROUP_PALETTE, paletteFallbackColor, ROOT_INDEX_COLOR } from "./groups";
 import { migrateV2Settings } from "./settings-migration";
 import { SettingsHistory } from "./settings-history";
@@ -25,7 +25,8 @@ export default class BeautifulGraphPlugin extends Plugin {
   async onload():Promise<void>{
     await this.resetDiagnostics();
     const old=await this.loadData() as Partial<BeautifulGraphData>&{settings?:Partial<BeautifulGraphSettings>};
-    this.settings={...structuredClone(DEFAULTS),...old?.settings,forces:{...DEFAULTS.forces,...old?.settings?.forces},display:{...DEFAULTS.display,...old?.settings?.display},ambience:normalizeAmbience(old?.settings?.ambience),panels:{...DEFAULTS.panels,...old?.settings?.panels}};
+    this.settings={...structuredClone(DEFAULTS),...old?.settings,forces:{...DEFAULTS.forces,...old?.settings?.forces},display:normalizeDisplay(old?.settings?.display),ambience:normalizeAmbience(old?.settings?.ambience),panels:{...DEFAULTS.panels,...old?.settings?.panels}};
+    this.settings.displayPresets=Object.fromEntries(Object.entries(old?.settings?.displayPresets??{}).map(([name,preset])=>[name,normalizeDisplay(preset)]));
     this.settings.ambiencePresets=Object.fromEntries(Object.entries(old?.settings?.ambiencePresets??{}).map(([name,preset])=>[name,normalizeAmbience(preset)]));
     const legacy=old?.settings as (Partial<BeautifulGraphSettings>&{otherVisible?:boolean;groupPalette?:string})|undefined;
     this.settings.other={...DEFAULTS.other,...legacy?.other,visible:legacy?.other?.visible??legacy?.otherVisible??true};
@@ -40,7 +41,8 @@ export default class BeautifulGraphPlugin extends Plugin {
     const v2Migration=migrateV2Settings(this.settings,old?.version??0,DEFAULT_FORCES);
     this.settingsHistory.setLimit(this.settings.historyLimit);
     const positions=loadV2Positions(old?.version??0,old?.layoutRevision,old?.positions);this.data={version:V2_DATA_VERSION,layoutRevision:Object.keys(positions).length?CURRENT_LAYOUT_REVISION:0,settings:this.settings,positions};
-    if((old?.version??0)!==V2_DATA_VERSION||v2Migration)await this.persistData();
+    const displayChanged=JSON.stringify([old?.settings?.display,old?.settings?.displayPresets])!==JSON.stringify([this.settings.display,this.settings.displayPresets]);
+    if((old?.version??0)!==V2_DATA_VERSION||v2Migration||displayChanged)await this.persistData();
     this.registerView(BEAUTIFUL_GRAPH_VIEW,(leaf)=>new BeautifulGraphView(leaf,this));
     this.addCommand({id:"open-graph",name:"Open graph",callback:()=>void this.openGraph()});
     this.addRibbonIcon("orbit","Open Beautiful Graph",()=>void this.openGraph());

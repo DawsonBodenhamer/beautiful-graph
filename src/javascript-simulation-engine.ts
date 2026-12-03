@@ -1,6 +1,6 @@
 import type {GraphEdge,GraphForces} from "./types.ts";
 import type {WorkerNode} from "./worker-protocol.ts";
-import {BARNES_HUT_THETA,COLLISION_STRENGTH,REPULSION_MIN_DISTANCE,effectiveCollisionRadius,toSimulationForces,type SimulationEngine,type SimulationForces,type SimulationNode} from "./simulation-contract.ts";
+import {BARNES_HUT_THETA,COLLISION_STRENGTH,REPULSION_MIN_DISTANCE,applySearchBoundary,effectiveCollisionRadius,searchAdjustedForces,toSimulationForces,type SearchForces,type SimulationEngine,type SimulationForces,type SimulationNode} from "./simulation-contract.ts";
 
 type Quad={cx:number;cy:number;half:number;mass:number;mx:number;my:number;point:number;children:[number,number,number,number]};
 type IndexedEdge={source:number;target:number};
@@ -10,7 +10,7 @@ export class JavaScriptSimulationEngine implements SimulationEngine{
   readonly kind="javascript" as const;
   private nodes:SimulationNode[]=[];
   private edges:IndexedEdge[]=[];
-  private forces:SimulationForces={center:.1,charge:-1000,link:1,distance:250};
+  private forces:SimulationForces={center:.1,charge:-1000,link:1,distance:250,aspect:1};
   private quads:Quad[]=[];
   private randomState=1;
 
@@ -32,11 +32,13 @@ export class JavaScriptSimulationEngine implements SimulationEngine{
   memoryUsage(){return{nodes:this.nodes.length,links:this.edges.length,heapBytes:0}}
   dispose():void{this.nodes=[];this.edges=[];this.quads=[]}
 
-  tick(alpha:number):void{
+  tick(alpha:number,search?:SearchForces):void{
     if(!Number.isFinite(alpha))throw new Error("Simulation alpha must be finite.");
-    this.link(alpha);
-    this.center(alpha);
-    this.charge(alpha);
+    const forces=search?searchAdjustedForces(this.forces,search):this.forces;
+    if(search)applySearchBoundary(this.nodes,search,forces,alpha);
+    this.link(alpha,forces);
+    this.center(alpha,forces);
+    this.charge(alpha,forces);
     this.collide();
     for(const node of this.nodes){
       if(node.fx===null){node.vx*=.6;node.x+=node.vx}else{node.x=node.fx;node.vx=0}
@@ -45,14 +47,14 @@ export class JavaScriptSimulationEngine implements SimulationEngine{
     }
   }
 
-  private link(alpha:number):void{
-    for(const edge of this.edges){const source=this.nodes[edge.source]!,target=this.nodes[edge.target]!;let dx=target.x+target.vx-source.x-source.vx,dy=target.y+target.vy-source.y-source.vy;if(dx===0)dx=this.jiggle();if(dy===0)dy=this.jiggle();const length=Math.hypot(dx,dy),factor=(length-this.forces.distance)/length*alpha*this.forces.link/Math.max(1,Math.min(source.degree,target.degree)),bias=source.degree/(source.degree+target.degree);dx*=factor;dy*=factor;target.vx-=dx*bias;target.vy-=dy*bias;source.vx+=dx*(1-bias);source.vy+=dy*(1-bias)}
+  private link(alpha:number,forces:SimulationForces):void{
+    for(const edge of this.edges){const source=this.nodes[edge.source]!,target=this.nodes[edge.target]!;let dx=target.x+target.vx-source.x-source.vx,dy=target.y+target.vy-source.y-source.vy;if(dx===0)dx=this.jiggle();if(dy===0)dy=this.jiggle();const length=Math.hypot(dx,dy),factor=(length-forces.distance)/length*alpha*forces.link/Math.max(1,Math.min(source.degree,target.degree)),bias=source.degree/(source.degree+target.degree);dx*=factor;dy*=factor;target.vx-=dx*bias;target.vy-=dy*bias;source.vx+=dx*(1-bias);source.vy+=dy*(1-bias)}
   }
-  private center(alpha:number):void{for(const node of this.nodes){node.vx-=node.x*this.forces.center*alpha;node.vy-=node.y*this.forces.center*alpha}}
+  private center(alpha:number,forces:SimulationForces):void{for(const node of this.nodes){node.vx-=node.x*forces.center/forces.aspect*alpha;node.vy-=node.y*forces.center*forces.aspect*alpha}}
 
-  private charge(alpha:number):void{
+  private charge(alpha:number,forces:SimulationForces):void{
     this.buildQuadtree();const theta2=BARNES_HUT_THETA*BARNES_HUT_THETA,min2=REPULSION_MIN_DISTANCE*REPULSION_MIN_DISTANCE;
-    for(let index=0;index<this.nodes.length;index++){const node=this.nodes[index]!,stack=this.quads.length?[0]:[];while(stack.length){const quad=this.quads[stack.pop()!]!;if(quad.mass===0)continue;let dx=quad.mx/quad.mass-node.x,dy=quad.my/quad.mass-node.y;if(dx===0)dx=this.jiggle();if(dy===0)dy=this.jiggle();let distance2=dx*dx+dy*dy;const internal=quad.children[0]>=0;if(internal&&(quad.half*2)*(quad.half*2)>=theta2*distance2){for(const child of quad.children)if(child>=0)stack.push(child);continue}const mass=internal?quad.mass:quad.point===index?quad.mass-1:quad.mass;if(mass<=0)continue;if(distance2<min2)distance2=Math.sqrt(min2*distance2);const scale=this.forces.charge*mass*alpha/distance2;node.vx+=dx*scale;node.vy+=dy*scale}}
+    for(let index=0;index<this.nodes.length;index++){const node=this.nodes[index]!,stack=this.quads.length?[0]:[];while(stack.length){const quad=this.quads[stack.pop()!]!;if(quad.mass===0)continue;let dx=quad.mx/quad.mass-node.x,dy=quad.my/quad.mass-node.y;if(dx===0)dx=this.jiggle();if(dy===0)dy=this.jiggle();let distance2=dx*dx+dy*dy;const internal=quad.children[0]>=0;if(internal&&(quad.half*2)*(quad.half*2)>=theta2*distance2){for(const child of quad.children)if(child>=0)stack.push(child);continue}const mass=internal?quad.mass:quad.point===index?quad.mass-1:quad.mass;if(mass<=0)continue;if(distance2<min2)distance2=Math.sqrt(min2*distance2);const scale=forces.charge*mass*alpha/distance2;node.vx+=dx*scale;node.vy+=dy*scale}}
   }
 
   private collide():void{

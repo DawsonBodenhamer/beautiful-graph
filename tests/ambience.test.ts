@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { AmbientDustController } from "../src/ambient-dust.ts";
+import { backdropRasterScale } from "../src/backdrop.ts";
 import { readFileSync } from "node:fs";
 import { DEFAULT_AMBIENCE } from "../src/defaults.ts";
 import { createDustParticle, DUST_PARALLAX_DEPTH, dustLayerCounts, dustParallaxScale, dustPosition, normalizeAmbience, parallaxDustPosition, shouldRebaseDustLayer, transformedDustColor } from "../src/ambience.ts";
@@ -30,12 +32,29 @@ test("zoom parallax expands foreground faster than the graph without teleporting
 
 test("zoom-out rebasing is layer-specific and never triggers while zooming in",()=>{const reference={scale:1,x:500,y:400},zoomedOut={scale:.8,x:500,y:400},zoomedIn={scale:2,x:500,y:400};assert.ok(dustParallaxScale("foreground",zoomedOut,reference)<dustParallaxScale("background",zoomedOut,reference));assert.equal(shouldRebaseDustLayer("foreground",zoomedOut,reference),true);assert.equal(shouldRebaseDustLayer("background",zoomedOut,reference),false);assert.equal(shouldRebaseDustLayer("foreground",zoomedIn,reference),false)});
 
-test("ambience controller anchors each layer, crossfades zoom-out rebases, and only edge-wraps nearby particles",()=>{const source=readFileSync(new URL("../src/ambient-dust.ts",import.meta.url),"utf8");assert.match(source,/cameraReferences\.background\?\?=\{\.\.\.camera\}/);assert.match(source,/cameraReferences\.foreground\?\?=\{\.\.\.camera\}/);assert.match(source,/shouldRebaseDustLayer/);assert.match(source,/DUST_REBASE_DURATION_MS=320/);assert.match(source,/alpha\*\(1-mix\)/);assert.match(source,/alpha\*mix/);assert.match(source,/if\(this\.reducedMotion\.matches\)this\.cameraReferences\[layer\]=\{\.\.\.camera\}/);assert.match(source,/value\.speed>0\|\|this\.hasActiveRebase\(\)/);assert.match(source,/x>=-size&&x<size/);assert.match(source,/x>width-size&&x<=width\+size/)});
+test("ambience controller anchors each layer, crossfades zoom-out rebases, and only edge-wraps nearby particles",()=>{const source=readFileSync(new URL("../src/ambient-dust.ts",import.meta.url),"utf8");assert.match(source,/cameraReferences\.background\?\?=\{\.\.\.this\.camera\}/);assert.match(source,/cameraReferences\.foreground\?\?=\{\.\.\.this\.camera\}/);assert.match(source,/shouldRebaseDustLayer/);assert.match(source,/DUST_REBASE_DURATION_MS=320/);assert.match(source,/alpha\*\(1-mix\)/);assert.match(source,/alpha\*mix/);assert.match(source,/if\(this\.reducedMotion\.matches\)this\.cameraReferences\[layer\]=\{\.\.\.camera\}/);assert.match(source,/value\.speed>0\|\|this\.hasActiveRebase\(\)/);assert.match(source,/x>=-size&&x<size/);assert.match(source,/x>width-size&&x<=width\+size/)});
 
 test("blue-noise thresholds are deterministic, uniform, and tile-sized",()=>{const first=createBlueNoiseThresholds(),second=createBlueNoiseThresholds(),histogram=new Uint16Array(256);assert.deepEqual(first,second);assert.equal(first.length,BLUE_NOISE_SIZE**2);for(const value of first)histogram[value]++;for(const count of histogram)assert.equal(count,16)});
 
 test("backdrop uses unbiased adjacent-code stochastic quantization",()=>{const center=backdropColorAt(0,DEFAULT_AMBIENCE),edge=backdropColorAt(1,DEFAULT_AMBIENCE);assert.ok(center.reduce((sum,value)=>sum+value,0)>edge.reduce((sum,value)=>sum+value,0));const low=quantizeBackdropColor([3.4,10.4,20.4],.1),high=quantizeBackdropColor([3.4,10.4,20.4],.9);assert.deepEqual(low,[3,10,20]);assert.deepEqual(high,[4,11,21]);for(let channel=0;channel<3;channel++)assert.ok((high[channel]??0)-(low[channel]??0)<=1);const thresholds=createBlueNoiseThresholds(),mean=thresholds.reduce((sum,threshold)=>sum+quantizeBackdropColor([3.4,3.4,3.4],(threshold+.5)/256)[0],0)/thresholds.length;assert.ok(Math.abs(mean-3.4)<.01)});
 
 test("backdrop renderer uses the exact viewport center",()=>{const source=readFileSync(new URL("../src/backdrop.ts",import.meta.url),"utf8");assert.match(source,/cx=width\*\.5,cy=height\*\.5/);assert.doesNotMatch(source,/width\*\.55|height\*\.45/)});
+
+test("automatic graph movement preserves particle position and the following pan stays relative", () => {
+  const dust=Object.create(AmbientDustController.prototype);
+  Object.assign(dust,{cameraReferences:{},ensureFrame(){}});
+  dust.cameraChanged({scale:1,x:500,y:420},false);
+  dust.cameraChanged({scale:.8,x:240,y:380},false);
+  assert.deepEqual(dust.camera,{scale:1,x:500,y:420});
+  dust.cameraChanged({scale:.8,x:250,y:370},true);
+  assert.deepEqual(dust.camera,{scale:1,x:510,y:410});
+});
+
+test("backdrop redraw pixel work stays bounded on both HD and 4K", () => {
+  for(const [width,height] of [[1868,998],[3840,2160]]){
+    const scale=backdropRasterScale(width,height);
+    assert.ok(Math.round(width*scale)*Math.round(height*scale)<=181000);
+  }
+});
 
 test("CSS quantized gradients and overlay noise are removed",()=>{const styles=readFileSync(new URL("../styles.css",import.meta.url),"utf8"),source=readFileSync(new URL("../src/ambient-dust.ts",import.meta.url),"utf8");assert.doesNotMatch(styles,/beautiful-graph-view::before|feTurbulence|mix-blend-mode:soft-light/);assert.doesNotMatch(source,/radial-gradient|style\.filter/)});

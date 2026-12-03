@@ -1,3 +1,28 @@
+export const GRAPH_LABEL_FONT = { fontFamily: "Arial", fontSize: 14, fontWeight: "600" } as const;
+
+export interface DisplayLabel { text:string; width:number }
+
+const graphemes = new Intl.Segmenter(undefined,{granularity:"grapheme"});
+
+export function fitGraphLabel(title:string,measure:(text:string)=>number,maxWidth=224):DisplayLabel {
+  const width=measure(title);
+  if(width<=maxWidth)return{text:title,width};
+  const ellipsis="…";
+  if(measure(ellipsis)>maxWidth)return{text:"",width:0};
+  const starts=Array.from(graphemes.segment(title),part=>part.index);
+  let low=0,high=starts.length-1;
+  while(low<high){
+    const middle=Math.ceil((low+high)/2);
+    if(measure(title.slice(0,starts[middle]).trimEnd()+ellipsis)<=maxWidth)low=middle;
+    else high=middle-1;
+  }
+  const boundary=starts[low];
+  const retained=title.slice(0,boundary),prefix=retained.trimEnd();
+  const wholeWord=retained===prefix&&!/\s/u.test(title[boundary??0]??"")?prefix.replace(/\s+\S+$/u,""):prefix;
+  const text=(wholeWord!==prefix&&measure(prefix)-measure(wholeWord)<=36?wholeWord:prefix)+ellipsis;
+  return{text,width:measure(text)};
+}
+
 export function formatGraphLabel(
   path: string,
   replaceUnderscores: boolean,

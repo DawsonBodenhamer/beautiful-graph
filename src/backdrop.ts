@@ -4,6 +4,10 @@ export const BLUE_NOISE_SIZE=64;
 const COLOR_SAMPLES=8192;
 type Rgb=[number,number,number];
 
+export function backdropRasterScale(width:number,height:number):number {
+  return Math.min(1,Math.sqrt(180000/Math.max(1,width*height)));
+}
+
 function hash(index:number):number{let value=Math.imul(index+1,0x9e3779b1)>>>0;value^=value>>>16;value=Math.imul(value,0x21f0aaad)>>>0;value^=value>>>15;value=Math.imul(value,0x735a2d97)>>>0;value^=value>>>15;return(value>>>0)/4294967296}
 
 export function createBlueNoiseThresholds(size=BLUE_NOISE_SIZE):Uint8Array{

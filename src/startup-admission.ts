@@ -22,7 +22,9 @@ export function metadataGraphReady(
   markdownPaths:Iterable<string>,
   resolvedLinks:Readonly<Record<string,Readonly<Record<string,number>>>>,
   unresolvedLinks:Readonly<Record<string,Readonly<Record<string,number>>>>,
+  readiness:{initialized?:boolean;clean?:boolean}={},
 ):boolean{
+  if(readiness.initialized===false||readiness.clean===false)return false;
   const paths=[...markdownPaths];
   if(!paths.length)return true;
   const hasOwn=(record:Readonly<Record<string,unknown>>,path:string)=>Object.prototype.hasOwnProperty.call(record,path);

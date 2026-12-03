@@ -6,7 +6,6 @@ export interface TetherGeometry {
   pillHalfWidth:number;
   pillHalfHeight:number;
   pillRadius:number;
-  overlap?:number;
 }
 
 export interface TetherEndpoints { start:ScreenPoint; end:ScreenPoint }
@@ -21,8 +20,8 @@ export function roundedRectRayDistance(direction:ScreenPoint,halfWidth:number,ha
 }
 
 export function tetherEndpoints(input:TetherGeometry):TetherEndpoints {
-  const dx=input.label.x-input.node.x,dy=input.label.y-input.node.y,distance=Math.hypot(dx,dy)||1,nx=dx/distance,ny=dy/distance,overlap=0;
-  const startDistance=Math.max(0,input.nodeRadius-overlap),pillDistance=roundedRectRayDistance({x:nx,y:ny},input.pillHalfWidth,input.pillHalfHeight,input.pillRadius),endDistance=Math.max(0,pillDistance-overlap);
+  const dx=input.label.x-input.node.x,dy=input.label.y-input.node.y,distance=Math.hypot(dx,dy)||1,nx=dx/distance,ny=dy/distance;
+  const startDistance=Math.max(0,input.nodeRadius),endDistance=roundedRectRayDistance({x:nx,y:ny},input.pillHalfWidth,input.pillHalfHeight,input.pillRadius);
   return{
     start:{x:input.node.x+nx*startDistance,y:input.node.y+ny*startDistance},
     end:{x:input.label.x-nx*endDistance,y:input.label.y-ny*endDistance},

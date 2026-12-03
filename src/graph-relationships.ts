@@ -8,6 +8,12 @@ export interface GraphRelationships {
   familyByNode:Map<string,string>;
 }
 
+export function hierarchyImportance(paths:Iterable<string>,links:Iterable<DirectedLinkEvidence>,parentsByNode:ReadonlyMap<string,ReadonlySet<string>>):Map<string,number> {
+  const result=new Map([...paths].map(path=>[path,0])),seen=new Set<string>();
+  for(const {source,target} of links){const key=`${source}\0${target}`;if(source===target||seen.has(key)||!result.has(source)||!result.has(target))continue;seen.add(key);if(parentsByNode.get(source)?.has(target))result.set(target,(result.get(target)??0)+4)}
+  return result;
+}
+
 export function isIndexPath(path:string):boolean {
   return path === "index.md" || path.endsWith("/index.md");
 }

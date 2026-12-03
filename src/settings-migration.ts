@@ -10,6 +10,7 @@ const cleanForces=(value:Partial<GraphForces>|undefined,defaults:GraphForces):Gr
   repel:finite(value?.repel,defaults.repel),
   link:finite(value?.link,defaults.link),
   distance:finite(value?.distance,defaults.distance),
+  aspect:Math.max(1,Math.min(16/9,finite(value?.aspect,defaults.aspect??1))),
 });
 
 /** V1 physics and positions are deliberately incompatible with the V2 lifecycle. */

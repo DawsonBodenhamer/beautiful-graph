@@ -1,8 +1,9 @@
 import type {GraphEdge,GraphForces} from "./types.ts";
+import type {SearchForces} from "./simulation-contract.ts";
 
 export const WORKER_PROTOCOL_VERSION=2 as const;
 export const ALPHA_INITIAL=1;
-export const ALPHA_TARGET_REST=0;
+export const ALPHA_TARGET_REST=.3;
 export const ALPHA_MIN=.001;
 export const NORMAL_COOLING_TICKS=300;
 export const STARTUP_COOLING_TICKS=780;
@@ -23,18 +24,20 @@ export type WorkerWeightMessage={type:"weights";version:typeof WORKER_PROTOCOL_V
 export type WorkerDragMessage={type:"dragStart"|"dragMove";version:typeof WORKER_PROTOCOL_VERSION;id:string;x:number;y:number};
 export type WorkerDragEndMessage={type:"dragEnd";version:typeof WORKER_PROTOCOL_VERSION;id:string};
 export type WorkerDisposeMessage={type:"dispose";version:typeof WORKER_PROTOCOL_VERSION};
-export type GraphWorkerRequest=WorkerInitMessage|WorkerTopologyMessage|WorkerForcesMessage|WorkerWeightMessage|WorkerDragMessage|WorkerDragEndMessage|WorkerDisposeMessage;
+export type WorkerActivityMessage={type:"activity";version:typeof WORKER_PROTOCOL_VERSION;active:boolean};
+export type WorkerSearchForcesMessage={type:"search-forces";version:typeof WORKER_PROTOCOL_VERSION;search?:SearchForces};
+export type GraphWorkerRequest=WorkerInitMessage|WorkerTopologyMessage|WorkerForcesMessage|WorkerWeightMessage|WorkerDragMessage|WorkerDragEndMessage|WorkerDisposeMessage|WorkerActivityMessage|WorkerSearchForcesMessage;
 
 export type WorkerCoordinateKind="coordinates"|"sleep";
 export type WorkerRuntimeMetrics={tickMs:number;nodes:number;links:number;heapBytes:number};
 export type WorkerSharedCoordinatesMessage<Kind extends WorkerCoordinateKind=WorkerCoordinateKind>={type:Kind;version:typeof WORKER_PROTOCOL_VERSION;revision:number;transport:"shared";publication:number;count:number;ids?:string[];buffer?:SharedArrayBuffer;alpha:number;metrics:WorkerRuntimeMetrics};
 export type WorkerTransferCoordinatesMessage<Kind extends WorkerCoordinateKind=WorkerCoordinateKind>={type:Kind;version:typeof WORKER_PROTOCOL_VERSION;revision:number;transport:"transfer";ids:string[];coords:Float32Array;alpha:number;metrics:WorkerRuntimeMetrics};
-export type WorkerCoordinateMessage=WorkerSharedCoordinatesMessage|WorkerTransferCoordinatesMessage;
+export type WorkerCoordinateMessage=(WorkerSharedCoordinatesMessage|WorkerTransferCoordinatesMessage)&{settled?:boolean};
 export type WorkerCoordinatesMessage=WorkerSharedCoordinatesMessage<"coordinates">|WorkerTransferCoordinatesMessage<"coordinates">;
 export type WorkerSleepMessage=WorkerSharedCoordinatesMessage<"sleep">|WorkerTransferCoordinatesMessage<"sleep">;
 export type WorkerReadyMessage={type:"ready";version:typeof WORKER_PROTOCOL_VERSION;revision:number;engine:"wasm"|"javascript"};
 export type WorkerFailureMessage={type:"failure";version:typeof WORKER_PROTOCOL_VERSION;message:string};
-export type GraphWorkerResponse=WorkerCoordinatesMessage|WorkerSleepMessage|WorkerReadyMessage|WorkerFailureMessage;
+export type GraphWorkerResponse=((WorkerCoordinatesMessage|WorkerSleepMessage)&{settled?:boolean})|WorkerReadyMessage|WorkerFailureMessage;
 
 export function isGraphWorkerRequest(value:unknown):value is GraphWorkerRequest{
   return !!value&&typeof value==="object"&&(value as {version?:unknown}).version===WORKER_PROTOCOL_VERSION&&typeof (value as {type?:unknown}).type==="string";

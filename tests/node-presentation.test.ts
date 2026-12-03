@@ -19,14 +19,14 @@ test("derived hierarchy is global and idempotent",()=>{
   const nodes=[node("index.md",4),node("wiki/index.md",6),node("wiki/a.md",20),node("raw/a.md",8)];
   applyDerivedNodePresentation(nodes,edges,settings);
   assert.equal(nodes[0]!.radius,20);
-  assert.equal(nodes[1]!.radius,20);
+  assert.equal(nodes[1]!.radius,6);
   assert.equal(nodes[2]!.radius,20);
   assert.equal(nodes[0]!.alwaysLabel,true);
   assert.equal(nodes[1]!.alwaysLabel,true);
   nodes[0]!.radius=999;nodes[1]!.radius=999;
   applyDerivedNodePresentation(nodes,edges,settings);
   assert.equal(nodes[0]!.radius,20);
-  assert.equal(nodes[1]!.radius,20);
+  assert.equal(nodes[1]!.radius,6);
   assert.equal(nodes[2]!.baseRadius,20);
 });
 

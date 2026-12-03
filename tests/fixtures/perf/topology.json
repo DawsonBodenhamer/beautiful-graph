@@ -30,8 +30,7 @@
       "showSiblingLinks": true,
       "showLinkedInSearch": false,
       "lensOpacity": 0.26,
-      "lensRadius": 1.71,
-      "recenterOnFocus": false
+      "lensRadius": 1.71
     }
   },
   "nodes": [

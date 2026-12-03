@@ -48,6 +48,7 @@ pub struct ForceConfig {
     pub charge: f64,
     pub link: f64,
     pub distance: f64,
+    pub aspect: f64,
 }
 
 pub fn tick(
@@ -65,9 +66,11 @@ pub fn tick(
             config.charge,
             config.link,
             config.distance,
+            config.aspect,
         ]
         .iter()
         .all(|value| value.is_finite())
+        || !(1.0..=16.0 / 9.0).contains(&config.aspect)
     {
         return Err(());
     }
@@ -130,8 +133,8 @@ fn center_and_charge(
     let count = nodes.len() / NODE_WIDTH;
     for index in 0..count {
         let i = index * NODE_WIDTH;
-        nodes[i + VX] -= nodes[i + X] * config.center * config.alpha;
-        nodes[i + VY] -= nodes[i + Y] * config.center * config.alpha;
+        nodes[i + VX] -= nodes[i + X] * config.center / config.aspect * config.alpha;
+        nodes[i + VY] -= nodes[i + Y] * config.center * config.aspect * config.alpha;
     }
     build_quadtree(nodes, quads);
     if quads.is_empty() {
@@ -369,6 +372,7 @@ mod tests {
                 charge: -1000.0,
                 link: 1.0,
                 distance: 250.0,
+                aspect: 1.0,
             },
             &mut 1,
             &mut Vec::new(),
@@ -395,6 +399,7 @@ mod tests {
             charge: -1000.0,
             link: 1.0,
             distance: 250.0,
+            aspect: 1.0,
         };
         assert!(tick(&mut [0.0], &[], config, &mut 1, &mut Vec::new()).is_err());
         let mut nodes = node(0.0, 0.0, 60.0).to_vec();
@@ -404,6 +409,7 @@ mod tests {
             charge: -1000.0,
             link: 1.0,
             distance: 250.0,
+            aspect: 1.0,
         };
         assert!(tick(&mut nodes, &[0, 4], config, &mut 1, &mut Vec::new()).is_err());
     }
@@ -419,6 +425,7 @@ mod tests {
             charge: -1000.0,
             link: 1.0,
             distance: 250.0,
+            aspect: 1.0,
         };
         tick(&mut first, &[], config(), &mut 1, &mut Vec::new()).unwrap();
         tick(&mut second, &[], config(), &mut 1, &mut Vec::new()).unwrap();
@@ -434,6 +441,7 @@ mod tests {
             charge: -1000.0,
             link: 1.0,
             distance: 250.0,
+            aspect: 1.0,
         };
         assert!(tick(&mut nodes, &[], config, &mut 1, &mut Vec::new()).is_err());
     }

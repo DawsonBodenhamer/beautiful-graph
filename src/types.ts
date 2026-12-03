@@ -1,5 +1,5 @@
-export interface GraphForces { center: number; repel: number; link: number; distance: number }
-export interface GraphDisplay { arrows: boolean; textFade: number; nodeSize: number; linkThickness: number; glow: number; glowSize: number; recenterMultiplier:number; showSiblingLinks: boolean; showOrphans:boolean; showLinkedInSearch: boolean; lensOpacity: number; lensRadius: number; recenterOnFocus:boolean }
+export interface GraphForces { center: number; repel: number; link: number; distance: number; aspect?:number }
+export interface GraphDisplay { arrows: boolean; textFade: number; labelOpacity: number; labelShadowIntensity:number; labelSize:number; nodeSize: number; linkThickness: number; glow: number; glowSize: number; recenterMultiplier:number; showSiblingLinks: boolean; showOrphans:boolean; showLinkedInSearch: boolean; lensOpacity: number; lensRadius: number }
 export interface GraphAmbience { vignette:number; brightness:number; hue:number; saturation:number; speed:number; count:number; irregularity:number; particleSize:number; dustFade:number; dustBoost:number }
 export interface PanelPixelGeometry { x?:number; y?:number; width?:number; height?:number }
 /** Panel geometry is stored as a 0..1 fraction of the graph leaf. */

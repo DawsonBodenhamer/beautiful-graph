@@ -40,3 +40,9 @@ test("stronger home attraction keeps an unconstrained label close to its owner",
   relaxLabelCollisions([label],{maxOffsetX:160,maxOffsetY:100,obstacles:[],cleanupPasses:0});
   assert.ok(Math.hypot(label.x-label.homeX,label.y-label.homeY)<Math.hypot(120,80)*.1);
 });
+
+test("soft obstacle avoidance yields to the owner tether",()=>{
+  const base={ownerId:"a",ownerRadius:20,x:100,y:100,homeX:100,homeY:100,w:80,h:24,weight:.45},strong={...base},soft={...base},options={maxOffsetX:100,maxOffsetY:100,obstacles:[{id:"b",x:100,y:100,radius:24}],attractionStrength:.45,attractionPasses:6,cleanupPasses:0};
+  relaxLabelCollisions([strong],options);relaxLabelCollisions([soft],{...options,obstacleStrength:.18});
+  assert.ok(Math.hypot(soft.x-100,soft.y-100)<Math.hypot(strong.x-100,strong.y-100)*.7);
+});

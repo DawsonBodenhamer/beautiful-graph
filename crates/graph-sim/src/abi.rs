@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use crate::simulation::{tick, ForceConfig, Quad, LINK_WIDTH, NODE_WIDTH};
 
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 static STATE: Mutex<State> = Mutex::new(State::new());
 
 struct State {
@@ -51,6 +51,7 @@ pub extern "C" fn bg_tick(
     charge: f64,
     link: f64,
     distance: f64,
+    aspect: f64,
 ) -> i32 {
     let mut state = STATE.lock().expect("simulation state poisoned");
     if node_count.saturating_mul(NODE_WIDTH) > state.nodes.len()
@@ -73,6 +74,7 @@ pub extern "C" fn bg_tick(
             charge,
             link,
             distance,
+            aspect,
         },
         random_state,
         quads,

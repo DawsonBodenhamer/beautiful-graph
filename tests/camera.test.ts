@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureResponsiveCamera, fitCamera, fitNodeCamera, radiusAwareBounds, restoreResponsiveCamera, viewportCenter } from "../src/camera.ts";
+import { captureResponsiveCamera, fitCamera, fitOverviewCamera, radiusAwareBounds, restoreResponsiveCamera, stepCamera, viewportCenter } from "../src/camera.ts";
+import { graphRasterResolution, responsiveLogicalScale, worldNodeRadius } from "../src/graph-metrics.ts";
+import { graphViewHarness } from "./helpers/graph-view-harness.ts";
 
 const bounds={minX:-500,maxX:500,minY:-350,maxY:350};
 test("fit camera uses proportional leaf padding",()=>{const camera=fitCamera(bounds,{width:1400,height:900});assert.equal(camera.x,700);assert.equal(camera.y,450);assert.ok(camera.scale>.9&&camera.scale<1.3)});
@@ -8,4 +10,118 @@ test("fit multiplier scales the same centered camera from one half through doubl
 test("responsive camera preserves world center and relative zoom",()=>{const oldViewport={width:1200,height:800},base=fitCamera(bounds,oldViewport),camera={scale:base.scale*1.4,x:600-80*base.scale*1.4,y:400+25*base.scale*1.4},state=captureResponsiveCamera(camera,oldViewport,bounds),next=restoreResponsiveCamera(state,{width:1900,height:1200},bounds),roundTrip=captureResponsiveCamera(next,{width:1900,height:1200},bounds);assert.ok(Math.abs(roundTrip.centerX-80)<1e-9);assert.ok(Math.abs(roundTrip.centerY+25)<1e-9);assert.ok(Math.abs(roundTrip.zoomRatio-1.4)<1e-9)});
 test("bottom overlay inset centers the graph in the unobscured viewport",()=>{const viewport={width:1000,height:800,insetBottom:80},center=viewportCenter(viewport),camera=fitCamera({minX:-100,maxX:100,minY:-100,maxY:100},viewport);assert.deepEqual(center,{x:500,y:360,width:1000,height:720});assert.equal(camera.x,500);assert.equal(camera.y,360)});
 test("radius-aware startup fit occupies eighty-eight percent at both target viewports",()=>{const graph=radiusAwareBounds([{x:-1000,y:-600,radius:40},{x:1000,y:600,radius:40}])!;for(const viewport of [{width:1920,height:1080},{width:2560,height:1440}]){const camera=fitCamera(graph,viewport),width=(graph.maxX-graph.minX)*camera.scale,height=(graph.maxY-graph.minY)*camera.scale,occupancy=Math.max(width/viewport.width,height/viewport.height);assert.ok(occupancy>=.84&&occupancy<=.9,`${viewport.width}x${viewport.height} occupancy ${occupancy}`)}});
-test("focused-family camera includes node radii and toolbar inset without forcing unit zoom",()=>{const nodes=[{x:-600,y:-100,radius:40},{x:600,y:100,radius:60}],viewport={width:900,height:700,insetBottom:100},bounds=radiusAwareBounds(nodes)!,camera=fitNodeCamera(nodes,viewport,.1)!;assert.ok(camera.scale<1);const center=viewportCenter(viewport),projectedCenterX=camera.x+(bounds.minX+bounds.maxX)/2*camera.scale,projectedCenterY=camera.y+(bounds.minY+bounds.maxY)/2*camera.scale;assert.ok(Math.abs(projectedCenterX-center.x)<1e-9);assert.ok(Math.abs(projectedCenterY-center.y)<1e-9);for(const node of nodes){assert.ok(camera.x+(node.x-node.radius)*camera.scale>=90);assert.ok(camera.x+(node.x+node.radius)*camera.scale<=810)}});
+
+test("logical node measurements retain HD hierarchy and custom size independent of raster density", () => {
+  const hd = { width: 1600, height: 940, insetBottom: 60 };
+  const logical = responsiveLogicalScale(hd);
+  assert.equal(logical, 1);
+  assert.equal(worldNodeRadius(20, 3.5, 4, false) * logical, 70);
+  assert.equal(worldNodeRadius(5, 3.5, 4, false) * logical, 17.5);
+  assert.ok(responsiveLogicalScale({ width: 800, height: 600 }) > logical);
+  assert.ok(responsiveLogicalScale({ width: 2560, height: 1440 }) < logical);
+  assert.deepEqual(graphRasterResolution(1), { canvas: 1, text: 2 });
+  assert.deepEqual(graphRasterResolution(2), { canvas: 2, text: 4 });
+  assert.deepEqual(graphRasterResolution(3), { canvas: 2.5, text: 4 });
+});
+
+test("automatic camera moves at bounded speed without overshoot when retargeted", () => {
+  const original = { scale: 1, x: 0, y: 0 };
+  const first = stepCamera(original, { scale: 4, x: 800, y: 600 }, 16);
+  assert.ok(Math.hypot(first.x, first.y) <= 28 + 1e-8);
+  assert.ok(Math.log(first.scale) <= .04 + 1e-8);
+  const next = stepCamera(first, { scale: .9, x: 2, y: 3 }, 16);
+  assert.ok(next.x >= 2 && next.x < first.x);
+  assert.ok(next.y >= 3 && next.y < first.y);
+  assert.ok(next.scale >= .9 && next.scale < first.scale);
+});
+
+test("density notifications coalesce at the next frame without search, physics or camera changes", () => {
+  const { view } = graphViewHarness();
+  const frames: Array<(now: number) => void> = [];
+  const owner = { devicePixelRatio: 1.75, requestAnimationFrame: (callback: (now: number) => void) => frames.push(callback) };
+  view.graphWindow = () => owner;
+  view.lastViewport = view.cameraViewport();
+  view.rasterResolution = { canvas: 1, text: 2 };
+  const label = { resolution: 2 }, icon = { resolution: 2 };
+  view.views.set("note", { label, icon });
+  let canvasResolution = 0;
+  view.syncRendererViewport = () => { canvasResolution = view.rasterResolution.canvas; };
+  view.search = "kingmaker";
+  view.cameraManual = true;
+  view.handleViewportResize = () => assert.fail("density alone must not move or reheat the graph");
+  view.changed = () => {
+    if(frames.length===0)owner.requestAnimationFrame(now=>view.renderOnDemand(now));
+  };
+  view.startupPhase = "complete";
+  view.physicsVisible = () => true;
+  view.renderIdle = { nextFrame:()=>true, changed(){} };
+  view.consumeCoordinateResult = () => false;
+  view.advanceLabelOffsets = () => false;
+  view.advanceLabelReveals = () => false;
+  view.presentationInvalidation = { take:() => 0, mark(){} };
+  view.populateScene = () => false;
+  view.queueViewportUpdate();
+  view.queueViewportUpdate();
+  assert.equal(frames.length, 1);
+  assert.equal(canvasResolution,0);
+  assert.equal(label.resolution,2);
+  frames.shift()!(16);
+  assert.equal(canvasResolution, 1.75);
+  assert.deepEqual({ label, icon }, { label: { resolution: 3.5 }, icon: { resolution: 3.5 } });
+  assert.equal(view.search, "kingmaker");
+  assert.deepEqual(view.offset, { x:500, y:400 });
+});
+
+test("fitted overview leaves room above and below even at a high recenter setting", () => {
+  const viewport={width:1868,height:998,insetBottom:78};
+  const bounds={minX:-1000,maxX:1000,minY:-800,maxY:800};
+  const fitted=fitOverviewCamera(bounds,viewport,1.25);
+  assert.ok(Math.abs(fitted.y+bounds.minY*fitted.scale-30.36)<.01);
+  assert.ok(Math.abs(fitted.y+bounds.maxY*fitted.scale-889.64)<.01);
+  assert.deepEqual(fitOverviewCamera(bounds,viewport,.75),fitCamera(bounds,viewport,.06,.75));
+  assert.ok(graphRasterResolution(1,viewport).canvas===1);
+  assert.ok(graphRasterResolution(2,{width:3840,height:2160}).canvas<=1.125);
+});
+
+test("automatic framing starts on the first frame and retargets from the displayed camera", () => {
+  const {view}=graphViewHarness();
+  delete view.scheduleFraming;
+  view.cameraMode="automatic";
+  view.changedFor=()=>{};
+  view.renderIdle={changed(){}};
+  view.applyCameraTransform=()=>{};
+  view.visibleBounds=()=>bounds;
+  let target={scale:1,x:300,y:450};
+  view.fittedCamera=()=>target;
+  view.scheduleFraming(false);
+  view.advanceCamera(1016,16);
+  assert.ok(view.offset.x<500&&view.offset.x>300);
+  const first=view.offset.x;
+  target={scale:1,x:240,y:450};
+  view.advanceCamera(1056,16);
+  assert.ok(view.offset.x<first&&view.offset.x>240);
+  view.takeManualCamera();
+  const manual=view.offset.x;
+  view.advanceCamera(1100,16);
+  assert.equal(view.offset.x,manual);
+});
+
+test("display moves apply one final fit immediately in either direction", () => {
+  const {view}=graphViewHarness();
+  const hd={width:1869,height:998,insetBottom:76};
+  const twoK={width:2500,height:1380,insetBottom:76};
+  view.cameraMode="automatic";
+  view.visibleBounds=()=>bounds;
+  view.overviewBounds=()=>bounds;
+  view.fittedCamera=(b:typeof bounds,p:typeof hd)=>fitOverviewCamera(b,p,1.1);
+  view.framingUntil=2000;
+  const moves:Array<{camera:ReturnType<typeof fitOverviewCamera>;animate:boolean}>=[];
+  view.moveCamera=(camera:ReturnType<typeof fitOverviewCamera>,_mode:string,animate=true)=>moves.push({camera,animate});
+  view.handleViewportResize(hd,twoK);
+  view.handleViewportResize(twoK,hd);
+  assert.deepEqual(moves,[
+    {camera:fitOverviewCamera(bounds,twoK,1.1),animate:false},
+    {camera:fitOverviewCamera(bounds,hd,1.1),animate:false},
+  ]);
+  assert.equal(view.framingUntil,0);
+});

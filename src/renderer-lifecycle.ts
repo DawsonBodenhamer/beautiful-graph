@@ -23,8 +23,9 @@ export function segmentIntersectsViewport(a:{x:number;y:number},b:{x:number;y:nu
   return crossesVertical(viewport.minX)||crossesVertical(viewport.maxX)||crossesHorizontal(viewport.minY)||crossesHorizontal(viewport.maxY);
 }
 
-export function nearestMissing<T extends Positioned>(items:readonly T[],present:ReadonlySet<string>,center:{x:number;y:number},limit=MAX_NODE_VIEWS_PER_FRAME):T[] {
-  return items.filter(item=>!present.has(item.id)).sort((a,b)=>Math.hypot(a.x-center.x,a.y-center.y)-Math.hypot(b.x-center.x,b.y-center.y)||a.id.localeCompare(b.id)).slice(0,Math.max(0,limit));
+export function nearestMissing<T extends Positioned>(items:readonly T[],present:Pick<ReadonlySet<string>,"has">,center:{x:number;y:number},limit=MAX_NODE_VIEWS_PER_FRAME):T[] {
+  const distance=(point:Positioned)=>(point.x-center.x)**2+(point.y-center.y)**2;
+  return items.filter(item=>!present.has(item.id)).sort((a,b)=>distance(a)-distance(b)||a.id.localeCompare(b.id)).slice(0,Math.max(0,limit));
 }
 
 export function reconcilePersistentObjects<T>(wanted:ReadonlySet<string>,objects:Map<string,T>,create:(id:string)=>T,destroy:(value:T)=>void):void {

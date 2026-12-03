@@ -22,5 +22,6 @@ test("icon shadow scales proportionally without zoom-resolution jumps",()=>{
   assert.equal(small.padding,Math.ceil(small.shadowBlur*2+small.shadowDistance));
   assert.match(source,/padding:metrics\.padding/);
   assert.match(source,/alpha:\.5/);
-  assert.doesNotMatch(source,/icon\.resolution\s*=|this\.scale>2\.5\?8/);
+  assert.match(source,/text\.resolution=this\.rasterResolution\.text/);
+  assert.doesNotMatch(source,/icon\.resolution\s*=[^\n]*scale|this\.scale>2\.5\?8/);
 });

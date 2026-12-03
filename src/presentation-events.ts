@@ -75,8 +75,9 @@ export function changedCollisionWeights(
   nodes:ReadonlyArray<Pick<GraphNode,"id"|"degree"|"radius"|"visible">>,
   nodeSize:number,
   previous:ReadonlyMap<string,number>,
+  measure?: (node: Pick<GraphNode,"id"|"degree"|"radius"|"visible">) => number,
 ):{snapshot:Map<string,number>;weights:CollisionWeight[]}|undefined{
-  const active=nodes.filter(node=>node.visible),snapshot=collisionWeightSnapshot(active,nodeSize);
+  const active=nodes.filter(node=>node.visible),snapshot=measure?new Map(active.map(node=>[node.id,Math.max(4,measure(node))])):collisionWeightSnapshot(active,nodeSize);
   if(snapshot.size===previous.size&&[...snapshot].every(([id,radius])=>previous.get(id)===radius))return;
-  return{snapshot,weights:active.map(node=>({id:node.id,degree:node.degree,radius:effectiveCollisionRadius(node,nodeSize)}))};
+  return{snapshot,weights:active.map(node=>({id:node.id,degree:node.degree,radius:snapshot.get(node.id)!}))};
 }

@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatGraphLabel, formatTooltipPath } from "../src/format-label.ts";
+import { fitGraphLabel, formatGraphLabel, formatTooltipPath } from "../src/format-label.ts";
+
+test("display labels shorten strings by rendered width and prefer a nearby word break",()=>{
+  const measure=(text:string)=>[...text].reduce((width,character)=>width+(character==="W"?14:7),0);
+  assert.deepEqual(fitGraphLabel("Short title",measure,80),{text:"Short title",width:77});
+  assert.deepEqual(fitGraphLabel("WWWWWWWWWWWWW",measure,50),{text:"WWW…",width:49});
+  assert.equal(fitGraphLabel("Brief notes about a long subject",measure,95).text,"Brief notes…");
+  assert.equal(fitGraphLabel("Brief notes about a long subject",measure,84).text,"Brief notes…");
+});
+
+test("shortening never splits a grapheme",()=>{
+  const segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
+  const measure=(text:string)=>Array.from(segmenter.segment(text)).length*10;
+  assert.deepEqual(fitGraphLabel("👩🏾‍💻👩🏾‍💻👩🏾‍💻👩🏾‍💻",measure,30),{text:"👩🏾‍💻👩🏾‍💻…",width:30});
+});
 
 test("formats an index path as its folder hierarchy", () => {
   assert.equal(

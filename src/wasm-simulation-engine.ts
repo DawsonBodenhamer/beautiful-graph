@@ -1,16 +1,16 @@
 import type {GraphEdge,GraphForces} from "./types.ts";
 import type {WorkerNode} from "./worker-protocol.ts";
-import {WASM_ABI_VERSION,effectiveCollisionRadius,toSimulationForces,type SimulationEngine,type SimulationForces,type SimulationNode} from "./simulation-contract.ts";
+import {WASM_ABI_VERSION,applySearchBoundary,effectiveCollisionRadius,searchAdjustedForces,toSimulationForces,type SearchForces,type SimulationEngine,type SimulationForces,type SimulationNode} from "./simulation-contract.ts";
 
 const NODE_WIDTH=10,LINK_WIDTH=2;
-type WasmExports={memory:WebAssembly.Memory;bg_abi_version:()=>number;bg_reserve_nodes:(count:number)=>number;bg_reserve_links:(count:number)=>number;bg_tick:(nodes:number,links:number,alpha:number,center:number,charge:number,link:number,distance:number)=>number;bg_validate_finite:(nodes:number)=>number};
+type WasmExports={memory:WebAssembly.Memory;bg_abi_version:()=>number;bg_reserve_nodes:(count:number)=>number;bg_reserve_links:(count:number)=>number;bg_tick:(nodes:number,links:number,alpha:number,center:number,charge:number,link:number,distance:number,aspect:number)=>number;bg_validate_finite:(nodes:number)=>number};
 export type WasmSource=ArrayBuffer|Uint8Array|WebAssembly.Module;
 
 export class WasmSimulationEngine implements SimulationEngine{
   readonly kind="wasm" as const;
   private nodes:SimulationNode[]=[];
   private edges:Array<{source:number;target:number}>=[];
-  private forces:SimulationForces={center:.1,charge:-1000,link:1,distance:250};
+  private forces:SimulationForces={center:.1,charge:-1000,link:1,distance:250,aspect:1};
   private readonly wasm:WasmExports;
   constructor(wasm:WasmExports){this.wasm=wasm}
 
@@ -22,12 +22,16 @@ export class WasmSimulationEngine implements SimulationEngine{
   memoryUsage(){return{nodes:this.nodes.length,links:this.edges.length,heapBytes:this.wasm.memory.buffer.byteLength}}
   dispose():void{this.nodes=[];this.edges=[]}
 
-  tick(alpha:number):void{
+  tick(alpha:number,search?:SearchForces):void{
+    const forces=search?searchAdjustedForces(this.forces,search):this.forces;
+    if(search)applySearchBoundary(this.nodes,search,forces,alpha);
     const nodePointer=this.wasm.bg_reserve_nodes(this.nodes.length),linkPointer=this.wasm.bg_reserve_links(this.edges.length);
     let values=new Float64Array(this.wasm.memory.buffer,nodePointer,this.nodes.length*NODE_WIDTH);const links=new Uint32Array(this.wasm.memory.buffer,linkPointer,this.edges.length*LINK_WIDTH);
-    for(let index=0;index<this.nodes.length;index++){const node=this.nodes[index]!,offset=index*NODE_WIDTH;values.set([node.x,node.y,node.vx,node.vy,node.fx??0,node.fy??0,node.degree,node.radius,node.fx===null?0:1,node.fy===null?0:1],offset)}
+    for(let index=0;index<this.nodes.length;index++){const node=this.nodes[index]!,offset=index*NODE_WIDTH;values[offset]=node.x;values[offset+1]=node.y;values[offset+2]=node.vx;values[offset+3]=node.vy;
+      values[offset+4]=node.fx??0;values[offset+5]=node.fy??0;values[offset+6]=node.degree;values[offset+7]=node.radius;
+      values[offset+8]=node.fx===null?0:1;values[offset+9]=node.fy===null?0:1;}
     for(let index=0;index<this.edges.length;index++){const edge=this.edges[index]!,offset=index*LINK_WIDTH;links[offset]=edge.source;links[offset+1]=edge.target}
-    const status=this.wasm.bg_tick(this.nodes.length,this.edges.length,alpha,this.forces.center,this.forces.charge,this.forces.link,this.forces.distance);
+    const status=this.wasm.bg_tick(this.nodes.length,this.edges.length,alpha,forces.center,forces.charge,forces.link,forces.distance,forces.aspect);
     if(status!==0||this.wasm.bg_validate_finite(this.nodes.length)!==0)throw new Error(`Wasm simulation rejected tick with status ${status}.`);
     values=new Float64Array(this.wasm.memory.buffer,nodePointer,this.nodes.length*NODE_WIDTH);
     for(let index=0;index<this.nodes.length;index++){const node=this.nodes[index]!,offset=index*NODE_WIDTH;node.x=values[offset]!;node.y=values[offset+1]!;node.vx=values[offset+2]!;node.vy=values[offset+3]!}
