@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "releaseVersion": "2.1.0",
+  "releaseVersion": "2.1.1",
   "artifacts": [
     {
       "path": "main.js",
