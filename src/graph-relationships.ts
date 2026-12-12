@@ -8,10 +8,19 @@ export interface GraphRelationships {
   familyByNode:Map<string,string>;
 }
 
-export function hierarchyImportance(paths:Iterable<string>,links:Iterable<DirectedLinkEvidence>,parentsByNode:ReadonlyMap<string,ReadonlySet<string>>):Map<string,number> {
-  const result=new Map([...paths].map(path=>[path,0])),seen=new Set<string>();
-  for(const {source,target} of links){const key=`${source}\0${target}`;if(source===target||seen.has(key)||!result.has(source)||!result.has(target))continue;seen.add(key);if(parentsByNode.get(source)?.has(target))result.set(target,(result.get(target)??0)+4)}
-  return result;
+export function measureNodeConnections(ids:ReadonlySet<string>,edges:readonly GraphEdge[]):Map<string,{degree:number;importance:number}> {
+  const counts=new Map([...ids].map(id=>[id,{degree:0,importance:0}]));
+  for(const edge of edges){
+    const source=counts.get(edge.source),target=counts.get(edge.target);
+    if(!source||!target)continue;
+    source.degree++;target.degree++;
+    source.importance++;target.importance++;
+    // A reciprocal child link contributes to its index's hierarchy size.
+    if(edge.relationship!=="parent"||!edge.forward||!edge.reverse)continue;
+    if(isIndexPath(edge.source)&&(!isIndexPath(edge.target)||isFolderAncestor(folderOf(edge.source),folderOf(edge.target))))source.importance+=4;
+    else if(isIndexPath(edge.target))target.importance+=4;
+  }
+  return counts;
 }
 
 export function isIndexPath(path:string):boolean {

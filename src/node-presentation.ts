@@ -1,5 +1,7 @@
 import type { BeautifulGraphSettings, GraphEdge, GraphGroup, GraphNode } from "./types";
 
+export const GROUP_INDEX_SIZE_MULTIPLIER = 1.10;
+
 type PresentationSettings = Pick<BeautifulGraphSettings, "groups" | "other" | "rootIndex">;
 
 function groupFor(path:string,groups:GraphGroup[]):GraphGroup|undefined {
@@ -42,7 +44,7 @@ export function applyDerivedNodePresentation(
     node.rootIndexStyled = rootStyled.has(node.path);
     node.color = node.rootIndexStyled ? settings.rootIndex.color : (group?.color ?? settings.other.color);
     node.icon = node.rootIndexStyled ? settings.rootIndex.icon : (group?.icon ?? settings.other.icon);
-    node.radius = isRoot ? ordinaryMax : node.baseRadius;
+    node.radius = node.alwaysLabel ? ordinaryMax * GROUP_INDEX_SIZE_MULTIPLIER : node.baseRadius;
   }
   return ordinaryMax;
 }

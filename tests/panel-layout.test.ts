@@ -13,3 +13,14 @@ test("unpinned panels preserve and clamp their normalized position",()=>{
   assert.deepEqual(resolvePanelPosition("display",false,.4,.25,1000,800,200,250),{x:400,y:200});
   assert.deepEqual(resolvePanelPosition("display",false,.99,.99,1000,800,200,250),{x:770,y:526});
 });
+
+test("panel layout remembers the four live headers and ignores obsolete collapsed flags",async()=>{
+  const {loadPanelStates}=await import("../src/panel-layout.ts");
+  const fresh=loadPanelStates();
+  assert.ok(Object.values(fresh).every(state=>state.collapsed));
+  const legacy={...fresh,filters:{visible:true,collapsed:false},hubs:{visible:true,collapsed:false}};
+  const restored=loadPanelStates(JSON.parse(JSON.stringify(legacy)));
+  assert.deepEqual(restored,fresh);
+  fresh.ambience!.collapsed=false;
+  assert.ok(Object.values(loadPanelStates(fresh)).every(state=>!state.collapsed));
+});

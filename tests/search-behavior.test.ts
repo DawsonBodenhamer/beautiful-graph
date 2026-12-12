@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {graphViewHarness,node} from "./helpers/graph-view-harness.ts";
-import { searchDensity, searchForceProfile, searchLabelsWithRoom } from "../src/search-layout.ts";
-import { worldNodeRadius } from "../src/graph-metrics.ts";
+import { searchDensity, searchForceProfile } from "../src/search-layout.ts";
+import { responsiveLogicalScale, searchNodeSizeMultiplier, sparseSearchRadiusLift, worldNodeRadius } from "../src/graph-metrics.ts";
+import { worldViewport } from "../src/renderer-lifecycle.ts";
 
 test("typing into the toolbar filters the graph through its input handler",async()=>{
   class Element extends EventTarget {
@@ -28,8 +29,12 @@ test("search applies matches even when another note cannot be read",async()=>{
 test("search filters titles before delayed body reads complete and clearing wins",async()=>{
   const{view}=graphViewHarness();view.model.nodes=[node("alpha.md"),node("other.md")];
   let resolve!:()=>void;const pending=new Promise<void>(done=>resolve=done);view.app.vault.cachedRead=async()=>{await pending;return"alpha"};
+  view.setOverviewTarget=()=>{};
+  const workerRequests:string[][]=[];
+  view.syncWorkerVisibility=()=>workerRequests.push(view.model.nodes.filter((n:{visible:boolean})=>n.visible).map((n:{id:string})=>n.id));
   const searching=view.applySearch("alpha");
   assert.equal(view.model.nodes[1].visible,false,"input must produce a result before all reads finish");
+  assert.deepEqual(workerRequests,[["alpha.md"]],"the worker already has the preview topology");
   await view.applySearch("");resolve();await searching;
   assert.ok(view.model.nodes.every((n:{visible:boolean})=>n.visible));assert.equal(view.searchRoles.size,0);
 });
@@ -115,8 +120,7 @@ test("undersized graph labels do not remove searchable text from a full title",a
   const {view}=graphViewHarness();
   const result=node("a.md");
   result.label="1234567890".repeat(10)+" Searchable suffix";
-  assert.match(view.displayLabel(result.label).text,/…$/u);
-  assert.doesNotMatch(view.displayLabel(result.label).text,/suffix/u);
+  assert.match(view.displayLabel(result.label).text,/… Searchable suffix$/u);
   view.model.nodes=[result];
   await view.applySearch("searchable suffix");
   assert.equal(view.searchRoles.get(result.id),"match");
@@ -171,22 +175,26 @@ test("the K regression keeps overview labels and camera with a small physical ad
     assert.equal(changes.length,25);
     heat=options.heat;
   };
-  view.scheduleFraming=()=>assert.fail("broad search must leave the overview centered");
+  let framed=false;
+  view.scheduleFraming=()=>{framed=true};
   view.applySearchResults(view.model.nodes,"k");
   assert.equal(view.searchMatches.size,2172);
+  assert.equal(framed,true);
   assert.equal(view.model.nodes.filter(n=>view.searchLabelPriority(n)).length,0);
   assert.ok(heat>=.3&&heat<.31);
 });
 
-test("metadata preview may show matches but never composes a provisional narrow layout", () => {
+test("metadata preview sends the provisional topology while holding the camera", () => {
   const {view}=graphViewHarness();
   view.model.nodes=Array.from({length:120},(_,i)=>({...node(i===0?"kingmaker":"other"+i),hub:i%3===0}));
   view.search="kingmaker";
-  view.syncWorkerVisibility=()=>assert.fail("preview may not change the worker topology");
+  const changes:string[][]=[];
+  view.syncWorkerVisibility=(ids:string[])=>changes.push([...ids]);
   view.scheduleFraming=()=>assert.fail("preview may not move the camera");
   view.applySearchResults(view.model.nodes,"kingmaker",true);
   assert.equal(view.searchMatches.size,1);
-  assert.equal(view.resultDensity,0);
+  assert.equal(changes[0]?.length,119);
+  assert.ok(view.resultDensity>.9);
   assert.equal(view.searchLabelPriority(view.model.nodes[0]),false);
 });
 
@@ -222,6 +230,7 @@ test("clearing a broad query restores coordinates from before an earlier narrow 
   const workerMessages: Array<{ type: string; search: unknown }> = [];
   view.worker = { postMessage: (message: typeof workerMessages[number]) => workerMessages.push(message) };
   view.syncCollisionWeights = () => {};
+  view.setOverviewTarget = () => {};
   let restored: Map<string,{x:number;y:number}> | undefined;
   view.syncWorkerVisibility = (_ids:string[],_force:boolean,options:{restore?:boolean}) => {
     if(options?.restore)restored=view.searchOrigin;
@@ -247,34 +256,43 @@ test("a single result at the world origin uses the visible pane for its label", 
   assert.ok(envelope.rx > 800 && envelope.ry > 440);
 });
 
-test("search reserves room for hub labels before adding ordinary labels", () => {
-  const matches = [
-    {id:"leaf-near", width:200,height:24, radius:8, priority:false},
-    {id:"hub", width:95,height:24, radius:22, priority:true},
-    {id:"leaf-far", width:115,height:24, radius:6, priority:false},
-  ];
-  const anchors = new Map([["leaf-near",{x:25,y:10}],["hub",{x:0,y:0}],["leaf-far",{x:320,y:0}]]);
-  assert.deepEqual([...searchLabelsWithRoom(matches,anchors,1)], ["hub","leaf-far"]);
-  assert.deepEqual([...searchLabelsWithRoom(matches,anchors,.25)], ["hub"]);
+test("Label Threshold governs hub and ordinary labels in full, filtered, and small graphs",()=>{
+  const {view}=graphViewHarness();
+  view.startupPhase="complete";
+  view.scale=1;
+  const settings=view.plugin.settings.display;
+  for(const matches of [0,1,15,110]){
+    view.searchMatches=new Set(Array.from({length:matches},(_,i)=>String(i)));
+    view.resultDensity=matches ? .95 : 0;
+    for(const hub of [true,false]){
+      const match={...node("0",0,0,30),hub,alwaysLabel:false};
+      view.searchRoles.set(match.id,matches?"match":"normal");
+      view.visibility.set(match.id,1);
+      view.nodeIndex.set(match.id,match);
+      view.views.set(match.id,{node:match,renderedRadius:30});
+      settings.labelThreshold=40;
+      assert.equal(view.labelCreationEligible(match),true);
+      settings.labelThreshold=80;
+      assert.equal(view.labelCreationEligible(match),false);
+    }
+  }
 });
 
-test("admitted search labels survive transient crowding as their notes move", () => {
-  const matches=[
-    {id:"hub",width:120,height:24,radius:18,priority:true},
-    {id:"leaf",width:125,height:24,radius:16,priority:false},
-  ];
-  const positions=new Map([["hub",{x:0,y:0}],["leaf",{x:300,y:0}]]);
-  const admitted=searchLabelsWithRoom(matches,positions,1);
-  positions.set("leaf",{x:60,y:0});
-  assert.deepEqual([...searchLabelsWithRoom(matches,positions,1,admitted)],["hub","leaf"]);
-  assert.deepEqual([...searchLabelsWithRoom(matches.slice(0,1),positions,1,admitted)],["hub"]);
-});
-
-test("search spacing checks the full width of enlarged labels beyond the old fixed neighborhood",()=>{
-  const wide=[{id:"hub",width:440,height:50,radius:18,priority:true},{id:"leaf",width:440,height:50,radius:16,priority:false}];
-  const positions=new Map([["hub",{x:0,y:0}],["leaf",{x:275,y:55}]]);
-  assert.deepEqual([...searchLabelsWithRoom(wide,positions,1)],["hub"]);
-  assert.deepEqual([...searchLabelsWithRoom(wide.map(item=>({...item,width:item.width/2,height:item.height/2})),positions,1)],["hub","leaf"]);
+test("brief crowding does not flip label admission during search",()=>{
+  const {view}=graphViewHarness();
+  view.presentationInvalidation={mark(){}};
+  const rendered={labelPlaced:true};
+  view.settleLabelPlacement(rendered,false,100);
+  view.settleLabelPlacement(rendered,true,117);
+  assert.equal(rendered.labelPlaced,true);
+  view.settleLabelPlacement(rendered,false,200);
+  view.settleLabelPlacement(rendered,false,295);
+  assert.equal(rendered.labelPlaced,true);
+  view.settleLabelPlacement(rendered,false,311);
+  assert.equal(rendered.labelPlaced,false);
+  view.settleLabelPlacement(rendered,true,330);
+  view.settleLabelPlacement(rendered,true,440);
+  assert.equal(rendered.labelPlaced,true);
 });
 
 test("a sharp reduction eases survivor radii and keeps departing nodes at their displayed size", () => {
@@ -289,4 +307,159 @@ test("a sharp reduction eases survivor radii and keeps departing nodes at their 
   assert.equal(view.advanceNodeRadius(departing),35);
   for(let i=0;i<80;i++)view.advanceNodeRadius(survivor);
   assert.equal(survivor.renderedRadius,60);
+});
+
+test("group and root indexes retain their promotion without the search multiplier",()=>{
+  const {view}=graphViewHarness();
+  const hub={...node("hub.md",0,0,40),alwaysLabel:false};
+  const ordinary={...node("other.md",120,0,12),alwaysLabel:false};
+  const group={...node("wiki/index.md",100,0,44),baseRadius:10,alwaysLabel:true};
+  const root={...node("index.md",-100,0,44),baseRadius:20,alwaysLabel:true};
+  view.model.nodes=[hub,ordinary,group,root,...Array.from({length:100},(_,i)=>node(`other-${i}.md`))];
+  view.search="test";
+  view.searchMatches=new Set([hub.id,ordinary.id,group.id,root.id]);
+  for(const id of view.searchMatches)view.searchRoles.set(id,"match");
+  view.refreshNodeSizing();
+  for(const size of [.5,3.8,10]){
+    view.plugin.settings.display.nodeSize=size;
+    assert.ok(Math.abs(view.nodeWorldRadius(group)/(hub.radius*size)-1.10)<1e-12);
+    assert.equal(view.nodeWorldRadius(root),view.nodeWorldRadius(group));
+    assert.equal(view.nodeWorldRadius(hub),40*size,"the largest match reaches the natural overview size");
+  }
+});
+
+test("search normalizes the largest matching radius and caps provisional boosts at the overview size",()=>{
+  assert.equal(searchNodeSizeMultiplier(36,36),1);
+  assert.equal(searchNodeSizeMultiplier(18,36),2);
+  assert.equal(searchNodeSizeMultiplier(0,36),1);
+  const {view}=graphViewHarness(),match=node("match.md",0,0,3.5),peer=node("peer.md");
+  const overview={...node("overview.md",0,0,36),visible:false};
+  view.model.nodes=[match,peer,overview];
+  view.search="match";
+  view.searchMatches=new Set([match.id]);
+  view.searchRoles.set(match.id,"match");
+  view.refreshNodeSizing();
+  assert.equal(view.nodeWorldRadius(match),36);
+  view.workerCollisionRadii=new Map([[match.id,62]]);
+  view.searchResizeTimer=1;
+  assert.equal(view.collisionNodeRadius(match),62);
+  view.searchResizeTimer=undefined;
+  assert.equal(view.collisionNodeRadius(match),36);
+  view.searchPreview=true;
+  view.refreshNodeSizing();
+  assert.equal(view.searchNodeScale,36/3.5,"provisional results keep the confirmed boost when it fits");
+  view.model.edges=[{source:match.id,target:peer.id,forward:true,reverse:false,relationship:"cross"}];
+  view.refreshNodeSizing();
+  assert.ok(Math.abs(view.nodeWorldRadius(match)-36)<1e-9,"a provisional hub may not outgrow the overview peak");
+  view.searchPreview=false;
+  view.refreshNodeSizing();
+  assert.ok(Math.abs(view.nodeWorldRadius(match)-36)<1e-9);
+});
+
+test("a filtered hub ranks by its remaining connections, including visible context",()=>{
+  const {view}=graphViewHarness();
+  const formerHub={...node("projects/index.md",0,0,32),hub:true};
+  const localHub=node("local.md",0,0,30);
+  const peers=Array.from({length:13},(_,i)=>node(`peer-${i}.md`));
+  const link=(source:string,target:string)=>({source,target,forward:true,reverse:false,relationship:"cross"});
+  view.model={nodes:[formerHub,localHub,...peers],edges:[
+    ...peers.map(peer=>link(formerHub.id,peer.id)),...peers.slice(0,12).map(peer=>link(localHub.id,peer.id)),
+  ]};
+  view.search="local";
+  view.searchMatches=new Set([formerHub.id,localHub.id]);
+  for(const id of view.searchMatches)view.searchRoles.set(id,"match");
+  for(const peer of peers){peer.visible=peer===peers[0];view.searchRoles.set(peer.id,"context");}
+  view.refreshNodeSizing();
+  assert.equal(view.nodeWorldRadius(formerHub),view.nodeWorldRadius(localHub),"hidden links must contribute no size");
+  peers[1]!.visible=true;
+  view.model.edges=view.model.edges.filter((e:{source:string;target:string})=>e.source!==formerHub.id||e.target!==peers[1]!.id);
+  view.refreshNodeSizing();
+  assert.ok(view.nodeWorldRadius(localHub)>view.nodeWorldRadius(formerHub),"a drawn context link still counts");
+});
+
+test("65 mostly disconnected matches still reach the full-view size and show one fallback label",()=>{
+  const {view}=graphViewHarness();
+  const baseline={...node("large.md",0,0,36),baseRadius:36,visible:false};
+  const matches=Array.from({length:65},(_,i)=>({...node(`match-${i}.md`,i,0,3.5),baseRadius:3.5}));
+  const linked={...matches[0]!,baseRadius:19};
+  matches[0]=linked;
+  view.model={nodes:[baseline,...matches],edges:[{source:linked.id,target:matches[1]!.id,forward:true,reverse:false,relationship:"cross"}]};
+  view.nodeIndex=new Map(view.model.nodes.map((n:{id:string})=>[n.id,n]));
+  view.search="bad";
+  view.searchMatches=new Set(matches.map(n=>n.id));
+  view.resultDensity=1;
+  for(const n of matches)view.searchRoles.set(n.id,"match");
+  view.plugin.settings.display.nodeSize=3.8;
+  view.plugin.settings.display.labelThreshold=50;
+  view.scale=.1308;
+  view.refreshNodeSizing();
+  assert.ok(Math.abs(view.nodeWorldRadius(linked)-36*3.8)<1e-9);
+  assert.ok(view.nodeWorldRadius(matches[2])<view.nodeWorldRadius(linked)*.4);
+  const viewport=worldViewport(1000,800,view.scale,view.offset);
+  view.updateSearchFallbackLabel(viewport);
+  assert.equal(view.labelThresholdOpacity({node:linked},view.nodeWorldRadius(linked),false,1,false),1);
+  assert.equal(view.labelThresholdOpacity({node:matches[2]},view.nodeWorldRadius(matches[2]),false,1,false),0);
+  view.scale=.3;
+  view.updateSearchFallbackLabel(viewport);
+  assert.equal(view.searchFallbackLabel,undefined,"naturally qualifying matches make the fallback unnecessary");
+});
+
+test("sparse search raises smaller radii while keeping the same hub peak across display scales",()=>{
+  const {view}=graphViewHarness();
+  const hub={...node("hub.md",0,0,32),hub:true};
+  const group={...node("index.md",0,0,39.6),baseRadius:30,alwaysLabel:true};
+  const others=Array.from({length:108},(_,i)=>node(`match-${i}.md`));
+  const matches=[hub,group,...others];
+  const hidden=[{...node("full-hub.md",0,0,36),visible:false},
+    ...Array.from({length:2106},(_,i)=>({...node(`hidden-${i}.md`),visible:false}))];
+  view.model={nodes:[...matches,...hidden],edges:others.slice(0,12).map(other=>({
+    source:hub.id,target:other.id,forward:true,reverse:false,relationship:"cross",
+  }))};
+  view.search="kingmaker";
+  view.searchMatches=new Set(matches.map(n=>n.id));
+  for(const n of matches)view.searchRoles.set(n.id,"match");
+  view.refreshNodeSizing();
+  for(const viewport of [{width:1024,height:600},{width:2560,height:1440}]){
+    view.logicalNodeScale=responsiveLogicalScale(viewport);
+    for(const size of [1,3.8,7]){
+      view.plugin.settings.display.nodeSize=size;
+      const peak=view.nodeWorldRadius(hub);
+      const linked=view.nodeWorldRadius(others[0]);
+      const isolated=view.nodeWorldRadius(others[99]);
+      assert.ok(Math.abs(peak-36*size*view.logicalNodeScale)<1e-9);
+      assert.equal(view.nodeWorldRadius(group),39.6*size*view.logicalNodeScale);
+      assert.ok(isolated>peak*.48&&isolated<linked);
+      assert.ok(linked>peak*.55&&linked<peak*.7);
+      assert.equal(view.collisionNodeRadius(others[0]),linked);
+    }
+  }
+  view.searchPreview=true;
+  for(const n of others)n.visible=false;
+  view.refreshNodeSizing();
+  assert.equal(view.searchRadiusLift,sparseSearchRadiusLift(110,2217),"partial title matches cannot increase the last confirmed lift");
+});
+
+test("size compression recedes smoothly as a search keeps more notes",()=>{
+  for(const eligible of [20,110,2217,15000]){
+    assert.equal(sparseSearchRadiusLift(eligible,eligible),0);
+    let previous=sparseSearchRadiusLift(1,eligible);
+    for(let visible=2;visible<=eligible;visible++){
+      const next=sparseSearchRadiusLift(visible,eligible);
+      assert.ok(next<=previous&&previous-next<.055);
+      previous=next;
+    }
+  }
+  assert.ok(sparseSearchRadiusLift(15,30)>.3);
+  assert.ok(sparseSearchRadiusLift(826,2217)<.08);
+});
+
+test("returning links ease from the later endpoint birth without fading survivor links",()=>{
+  const {view}=graphViewHarness();
+  view.returningLinkFades=new Map([["early",1000],["late",1200]]);
+  assert.equal(view.returningLinkOpacity("survivor-a","survivor-b",1200),1);
+  assert.equal(view.returningLinkOpacity("early","late",1200),0);
+  assert.equal(view.returningLinkOpacity("early","late",1450),.5);
+  assert.equal(view.returningLinkOpacity("early","late",1700),1);
+  assert.equal(view.advanceReturningLinkFades(1700),true,"the last frame repaints at full opacity");
+  assert.equal(view.advanceReturningLinkFades(1701),false);
 });

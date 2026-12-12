@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fitGraphLabel, formatGraphLabel, formatTooltipPath } from "../src/format-label.ts";
 
-test("display labels shorten strings by rendered width and prefer a nearby word break",()=>{
-  const measure=(text:string)=>[...text].reduce((width,character)=>width+(character==="W"?14:7),0);
-  assert.deepEqual(fitGraphLabel("Short title",measure,80),{text:"Short title",width:77});
-  assert.deepEqual(fitGraphLabel("WWWWWWWWWWWWW",measure,50),{text:"WWW…",width:49});
-  assert.equal(fitGraphLabel("Brief notes about a long subject",measure,95).text,"Brief notes…");
-  assert.equal(fitGraphLabel("Brief notes about a long subject",measure,84).text,"Brief notes…");
+test("display labels preserve readable titles regardless of width",()=>{
+  const measure=(text:string)=>[...text].length*7;
+  for(const title of ["Brief notes about a long subject","Adorable Hamster Pets in 2026","Internationalization","📚 Notes on the visible graph"]){
+    assert.deepEqual(fitGraphLabel(title,measure,60),{text:title,width:measure(title)});
+  }
 });
 
-test("shortening never splits a grapheme",()=>{
-  const segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-  const measure=(text:string)=>Array.from(segmenter.segment(text)).length*10;
-  assert.deepEqual(fitGraphLabel("👩🏾‍💻👩🏾‍💻👩🏾‍💻👩🏾‍💻",measure,30),{text:"👩🏾‍💻👩🏾‍💻…",width:30});
+test("display labels shorten only long identifier tokens while keeping surrounding words",()=>{
+  const measure=(text:string)=>text.length*7;
+  assert.equal(fitGraphLabel("a52F8C23e62f1da8",measure,50).text,"a52F8C…");
+  assert.equal(fitGraphLabel("Record 123e4567-e89b-12d3-a456-426614174000 weekly notes",measure,64).text,
+    "Record 123e4567… weekly notes");
+  assert.equal(fitGraphLabel("LongReadableTitle2026",measure,60).text,"LongReadableTitle2026");
 });
 
 test("formats an index path as its folder hierarchy", () => {

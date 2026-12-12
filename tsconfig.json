@@ -17,7 +17,8 @@
     "lib": [
       "ES2021",
       "ES2022.Intl",
-      "DOM"
+      "DOM",
+      "DOM.Iterable"
     ]
   },
   "include": [

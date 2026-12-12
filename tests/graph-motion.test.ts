@@ -1,3 +1,4 @@
+import { graphViewHarness } from "./helpers/graph-view-harness.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -20,7 +21,7 @@ test("cached link coverage is not readiness while metadata parsing or resolution
 });
 
 test("entire long labels remain in circular and oval envelopes at every edge angle",()=>{
-  for(const aspect of [1,16/9])for(const scale of [.04,.5,2]){
+  for(const aspect of [1,2])for(const scale of [.04,.5,2]){
     const envelope=graphLabelEnvelope([{x:100,y:0,radius:12},{x:-100,y:0,radius:12},{x:0,y:100,radius:12}],4,scale,{x:500,y:300},aspect);
     for(const width of [40,250,1000])for(let angle=0;angle<Math.PI*2;angle+=Math.PI/16){
       const height=28,fit=labelFitScale(width,height,envelope),w=width*fit,h=height*fit,position=constrainLabelPosition({x:envelope.x+Math.cos(angle)*envelope.rx*1.2,y:envelope.y+Math.sin(angle)*envelope.ry*1.2},w,h,envelope);
@@ -31,7 +32,7 @@ test("entire long labels remain in circular and oval envelopes at every edge ang
 
 test("oval centering agrees across engines and circle behavior is unchanged",async()=>{
   const bytes=readFileSync(new URL("../graph-sim.wasm",import.meta.url));
-  for(const aspect of [1,16/9]){
+  for(const aspect of [1,2]){
     const engines=[new JavaScriptSimulationEngine(),await createWasmSimulationEngine(bytes)];
     for(const engine of engines){engine.updateForces({...DEFAULT_FORCES,aspect});engine.reconcile([{id:"a",preserve:false,x:100,y:100,degree:0,radius:4}],[]);engine.tick(.3)}
     const [js,wasm]=engines.map(engine=>engine.snapshot()[0]!);
@@ -44,7 +45,7 @@ test("oval centering agrees across engines and circle behavior is unchanged",asy
 test("old and malformed oval settings default safely and compatible presets persist",()=>{
   const settings={forces:{...DEFAULT_FORCES,aspect:NaN},forcePresets:{wide:{...DEFAULT_FORCES,aspect:2},old:{center:.2,repel:4,link:.3,distance:120}},storedNodeCount:4} as unknown as BeautifulGraphSettings;
   migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES);
-  assert.equal(settings.forces.aspect,1);assert.equal(settings.forcePresets.wide!.aspect,16/9);assert.equal(settings.forcePresets.old!.aspect,1);assert.equal(settings.storedNodeCount,4);
+  assert.equal(settings.forces.aspect,1.7);assert.equal(settings.forcePresets.wide!.aspect,2);assert.equal(settings.forcePresets.old!.aspect,1.7);assert.equal(settings.storedNodeCount,4);
   assert.equal(toSimulationForces({...DEFAULT_FORCES,aspect:-5}).aspect,1);
 });
 
@@ -56,7 +57,7 @@ test("twenty incoming child links outweigh fifty sibling links without changing 
   const files=paths.map(path=>({path,basename:path.split("/").at(-1)!.slice(0,-3),parent:{path:path.slice(0,path.lastIndexOf("/")),name:"folder"}})),app={vault:{getMarkdownFiles:()=>files},metadataCache:{resolvedLinks:links,getFileCache:()=>({})}} as unknown as App;
   const settings={replaceUnderscores:true,capitalizeDirectories:true,groups:[{id:"parent",root:"wiki/parent",color:"#ffffff",icon:"",visible:true,origin:"manual",order:0}],other:{visible:true,color:"#ffffff",icon:""},rootIndex:{enabled:false,includeLinked:false},display:{showOrphans:true}} as unknown as BeautifulGraphSettings;
   const model=buildGraphModel(app,settings),p=model.nodes.find(node=>node.id===parent)!,s=model.nodes.find(node=>node.id===sibling)!;
-  assert.equal(p.degree,20);assert.equal(s.degree,51);assert.ok(p.radius>s.radius);assert.equal(p.radius,p.baseRadius);
+  assert.equal(p.degree,20);assert.equal(s.degree,51);assert.ok(p.baseRadius>s.baseRadius);assert.ok(p.radius>p.baseRadius);assert.equal(s.radius,s.baseRadius);
 });
 
 test("direction fast path matches the exhaustive pressure search and its hysteresis",()=>{
@@ -67,4 +68,24 @@ test("direction fast path matches the exhaustive pressure search and its hystere
     assert.equal(chooseLabelDirection(prior,directions,pressure),expected);
   }
   let calls=0;assert.equal(chooseLabelDirection(prior,directions,point=>{calls++;return point===prior?0:12}),prior);assert.equal(calls,1);
+});
+
+test("a drift-only history or preset change sends only motion and keeps the camera",()=>{
+  const {view}=graphViewHarness();
+  const previous={...DEFAULT_FORCES,drift:3};
+  view.plugin.settings.forces={...previous,drift:9};
+  view.plugin.settings.persistentMotion=true;
+  view.cameraMode="manual";
+  view.zoomTarget={scale:.5,x:62,y:50};
+  const target=view.zoomTarget,offset={...view.offset};
+  const messages:unknown[]=[];
+  view.worker={postMessage:(message:unknown)=>messages.push(message)};
+  view.scheduleFraming=()=>assert.fail("a drift-only adjustment must not reframe");
+  view.updateForces(previous);
+  assert.equal(view.cameraMode,"manual");
+  assert.equal(view.zoomTarget,target);
+  assert.deepEqual(view.offset,offset);
+  assert.equal(messages.length,1);
+  assert.equal((messages[0] as {type:string}).type,"persistent-motion");
+  assert.equal((messages[0] as {force:number}).force,9);
 });

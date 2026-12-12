@@ -1,24 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clampNumericValue, formatNumericValue, numericDragMultiplier, quantizeNumericValue, textFadeMaximum } from "../src/numeric-control.ts";
+import { clampNumericValue, formatNumericValue, numericDragMultiplier, quantizeNumericValue } from "../src/numeric-control.ts";
 import { graphViewHarness } from "./helpers/graph-view-harness.ts";
 
 const spec={min:-2,max:2,step:.01};
 test("numeric values clamp visibly and reject non-finite input",()=>{assert.equal(clampNumericValue(9,spec),2);assert.equal(clampNumericValue(-9,spec),-2);assert.equal(clampNumericValue(Number.NaN,spec),-2);assert.equal(quantizeNumericValue(.126,spec),.13)});
 test("scrub modifiers provide precision and coarse movement",()=>{assert.equal(numericDragMultiplier(false,false),1);assert.equal(numericDragMultiplier(true,false),.1);assert.equal(numericDragMultiplier(false,true),10);assert.equal(numericDragMultiplier(true,true),.1)});
 test("formatting exposes the shortest lossless decimal",()=>{for(const value of [0,.001,1.147,25000,-2])assert.equal(Number(formatNumericValue(value)),value)});
-test("text fade maximum follows visible base radius and node size with hard safety bounds",()=>{assert.equal(textFadeMaximum(1,1),80);assert.equal(textFadeMaximum(30,2),240);assert.equal(textFadeMaximum(1000,16),4096)});
 test("numeric readouts use scrubbing and editing",()=>{
   const source=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8");
-  const readouts=source.slice(source.indexOf("private numericControl("),source.indexOf("private textFadeMaximum("));
+  const readouts=source.slice(source.indexOf("private numericControl("),source.indexOf("private toggle("));
   assert.match(readouts,/readout\.ondblclick/);
   assert.match(readouts,/setPointerCapture/);
   assert.match(readouts,/reset\.onclick=.*apply\(config\.resetValue,true\)/);
   assert.doesNotMatch(readouts,/type:"range"/);
 });
 
-test("the shared Display controls default to 50 opacity, 120 shadow and 100 size",()=>{
+test("the shared Display controls default to 50 opacity, 120 shadow and 110 size",()=>{
   const {view}=graphViewHarness();
   const configs=new Map<string,{value:number;resetValue:number;min:number;max:number;onChange:(value:number,final:boolean)=>void}>();
   const body={createEl:()=>({})};
@@ -36,7 +35,7 @@ test("the shared Display controls default to 50 opacity, 120 shadow and 100 size
   const opacity=configs.get("Label Opacity")!,shadow=configs.get("Drop Shadow Intensity")!,size=configs.get("Label Size")!;
   assert.deepEqual([opacity.value,opacity.resetValue,opacity.max],[50,50,100]);
   assert.deepEqual([shadow.value,shadow.resetValue,shadow.max],[120,120,200]);
-  assert.deepEqual([size.value,size.resetValue,size.min,size.max],[100,100,50,200]);
+  assert.deepEqual([size.value,size.resetValue,size.min,size.max],[110,110,50,200]);
   assert.deepEqual(changes,[]);
   opacity.onChange(65,false);
   shadow.onChange(125,true);
@@ -47,7 +46,7 @@ test("the shared Display controls default to 50 opacity, 120 shadow and 100 size
   assert.deepEqual(changes,["label-presentation","persist","label-presentation","label-presentation"]);
 });
 
-test("opening Display lays out only the changed panels and requests a graph repaint",()=>{
+test("any panel header expands and collapses every panel",()=>{
   const {view}=graphViewHarness();
   class PanelElement {
     attrs:Record<string,string>={};
@@ -81,34 +80,21 @@ test("opening Display lays out only the changed panels and requests a graph repa
   view.changedFor=(event:string)=>passes.push(event);
   view.pushHistory=()=>{};
   view.plugin.persistData=()=>{};
-  view.createPanel("display","Display",()=>{});
-  view.createPanel("ambience","Ambience",()=>{});
-  view.refreshGlobalGuiControls();
-  assert.ok(root.children[1]!.classes.has("is-all-collapsed"));
-  const panel=root.children[0]!;
-  const collapse=panel.children[0]!.children[1]!.children[1]!;
-  passes.length=0;
-  collapse.onclick!({stopPropagation(){}});
-  assert.deepEqual(passes,["display:display","ambience:ambience","panel"]);
-  assert.equal(panel.classes.has("is-collapsed"),false);
-  assert.equal(root.children[1]!.classes.has("is-all-collapsed"),false);
-
-  view.plugin.settings.panels.forces.collapsed=false;
-  passes.length=0;
-  collapse.onclick!({stopPropagation(){}});
-  assert.deepEqual(passes,["display:display","panel"]);
-
-  root.clientWidth=800;
-  view.activePanelId="display";
-  passes.length=0;
-  collapse.onclick!({stopPropagation(){}});
-  assert.deepEqual(passes,["display:groups","panel"]);
-
-  view.plugin.settings.panels.forces.collapsed=true;
-  passes.length=0;
-  collapse.onclick!({stopPropagation(){}});
-  assert.deepEqual(passes,["all panels","panel"]);
-  assert.equal(view.activePanelId,"ambience");
+  const renderPanels=()=>{
+    root.children=[];
+    view.createPanel("display","Display",()=>{});
+    view.createPanel("ambience","Ambience",()=>{});
+  };
+  view.createPanels=renderPanels;
+  renderPanels();
+  const toggle=(panel:number)=>root.children[panel]!.children[0]!.children[1]!.children[1]!.onclick!({stopPropagation(){}});
+  toggle(0);
+  assert.ok(Object.values(view.plugin.settings.panels).every((state:any)=>!state.collapsed));
+  assert.ok(root.children.every(panel=>!panel.classes.has("is-collapsed")));
+  toggle(1);
+  assert.ok(Object.values(view.plugin.settings.panels).every((state:any)=>state.collapsed));
+  assert.ok(root.children.every(panel=>panel.classes.has("is-collapsed")));
+  assert.deepEqual(passes.filter(event=>event==="panel"),["panel","panel"]);
 });
 
 test("opening pinned Display keeps bottom and right insets without reading the old box",()=>{

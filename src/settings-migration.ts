@@ -1,3 +1,4 @@
+import { DEFAULT_DRIFT_FORCE, MAX_DRIFT_FORCE, MAX_HORIZONTAL_STRETCH } from "./defaults.ts";
 import type { BeautifulGraphSettings, GraphForces, PanelState } from "./types";
 
 export const V2_SETTINGS_VERSION=22;
@@ -10,7 +11,8 @@ const cleanForces=(value:Partial<GraphForces>|undefined,defaults:GraphForces):Gr
   repel:finite(value?.repel,defaults.repel),
   link:finite(value?.link,defaults.link),
   distance:finite(value?.distance,defaults.distance),
-  aspect:Math.max(1,Math.min(16/9,finite(value?.aspect,defaults.aspect??1))),
+  drift:Math.max(0,Math.min(MAX_DRIFT_FORCE,finite(value?.drift,defaults.drift??DEFAULT_DRIFT_FORCE))),
+  aspect:Math.max(1,Math.min(MAX_HORIZONTAL_STRETCH,finite(value?.aspect,defaults.aspect??1.7))),
 });
 
 /** V1 physics and positions are deliberately incompatible with the V2 lifecycle. */

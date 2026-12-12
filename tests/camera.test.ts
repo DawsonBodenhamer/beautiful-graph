@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { captureResponsiveCamera, fitCamera, fitOverviewCamera, radiusAwareBounds, restoreResponsiveCamera, stepCamera, viewportCenter } from "../src/camera.ts";
+import { cameraTransitionProgress, panGlide, RECENTER_DURATION_MS, captureResponsiveCamera, fitCamera, fitOverviewCamera, radiusAwareBounds, restoreResponsiveCamera, stepCamera, viewportCenter } from "../src/camera.ts";
 import { graphRasterResolution, responsiveLogicalScale, worldNodeRadius } from "../src/graph-metrics.ts";
-import { graphViewHarness } from "./helpers/graph-view-harness.ts";
+import { graphViewHarness, node } from "./helpers/graph-view-harness.ts";
 
 const bounds={minX:-500,maxX:500,minY:-350,maxY:350};
 test("fit camera uses proportional leaf padding",()=>{const camera=fitCamera(bounds,{width:1400,height:900});assert.equal(camera.x,700);assert.equal(camera.y,450);assert.ok(camera.scale>.9&&camera.scale<1.3)});
@@ -67,7 +67,7 @@ test("density notifications coalesce at the next frame without search, physics o
   assert.equal(label.resolution,2);
   frames.shift()!(16);
   assert.equal(canvasResolution, 1.75);
-  assert.deepEqual({ label, icon }, { label: { resolution: 3.5 }, icon: { resolution: 3.5 } });
+  assert.deepEqual({ label, icon }, { label: { resolution: 3.5 }, icon: { resolution: 2 } });
   assert.equal(view.search, "kingmaker");
   assert.deepEqual(view.offset, { x:500, y:400 });
 });
@@ -124,4 +124,158 @@ test("display moves apply one final fit immediately in either direction", () => 
     {camera:fitOverviewCamera(bounds,hd,1.1),animate:false},
   ]);
   assert.equal(view.framingUntil,0);
+});
+
+test("explicit recenter keeps a world point on a straight screen path from either lower corner",()=>{
+  for (const corner of [-1,1]) {
+    const {view}=graphViewHarness();
+    view.applyCameraTransform=()=>{};
+    view.changedFor=()=>{};
+    view.renderIdle={changed(){}};
+    view.scale=5;
+    view.offset={x:corner*2400,y:-2800};
+    view.visibleBounds=()=>bounds;
+    view.fittedCamera=()=>({scale:.2,x:500,y:400});
+    const projected=()=>({x:view.offset.x+180*view.scale,y:view.offset.y+90*view.scale});
+    const from=projected(),target={x:536,y:418};
+    view.fit();
+    for(let n=1;n<=70;n++){
+      view.advanceCamera(n*16,16);
+      const at=projected();
+      const t=(at.x-from.x)/(target.x-from.x);
+      assert.ok(t>=0&&t<=1);
+      assert.ok(Math.abs(at.y-(from.y+(target.y-from.y)*t))<1e-7);
+    }
+  }
+});
+
+test("manual pan and recenter decelerate to the exact endpoint",()=>{
+  const glide=panGlide({x:100,y:80,scale:2},.6,-.2);
+  assert.ok(glide.duration>400);
+  assert.equal(glide.target.scale,2);
+  assert.ok(Math.abs((glide.target.x-100)*3/glide.duration-.6)<1e-9);
+  assert.ok(RECENTER_DURATION_MS>=650);
+  for(const mode of ["pan","recenter"] as const){
+    assert.equal(cameraTransitionProgress(0,mode),0);
+    assert.equal(cameraTransitionProgress(1,mode),1);
+    const last=1-cameraTransitionProgress(.99,mode);
+    const previous=cameraTransitionProgress(.99,mode)-cameraTransitionProgress(.98,mode);
+    assert.ok(last>0&&last<previous*.25);
+  }
+});
+
+test("startup and search return fit the latest settled coordinates and respect a new manual move", () => {
+  const {view}=graphViewHarness();
+  Object.assign(view,{cameraMode:"automatic",startupPhase:"settling",workerGeneration:3,changedFor:()=>{},
+    plugin:{settings:{display:{}},markLayoutCurrent:()=>{}},completeStartup:()=>{},saveCooledPositions:()=>{}});
+  view.visibleBounds=()=>bounds;
+  view.fittedCamera=()=>({scale:.8,x:440,y:420});
+  const fits:number[]=[];
+  view.setOverviewTarget=()=>fits.push(view.model.nodes[0]?.x ?? 0);
+  view.model.nodes=[node("a.md",110,0),node("b.md",-140,0)];
+  view.finishInitialLayout(2,{});
+  view.finishInitialLayout(3,{});
+  assert.deepEqual(fits,[110]);
+
+  view.startupPhase="complete";
+  view.searchReturnFitRevision=4;
+  view.workerGeneration=4;
+  view.nodeIndex=new Map(view.model.nodes.map((n:{id:string})=>[n.id,n]));
+  view.visibility.set("a.md",1);
+  view.visibility.set("b.md",1);
+  const settle=(revision:number,settled:boolean,x:number)=>{
+    view.coordinateResults={take:()=>({type:"coordinates",revision,settled,transport:"transfer",ids:["a.md","b.md"],coords:new Float32Array([x,0,-140,0])})};
+    view.consumeCoordinateResult();
+  };
+  settle(3,true,301);
+  settle(4,false,302);
+  assert.deepEqual(fits,[110]);
+  settle(4,true,303);
+  assert.deepEqual(fits,[110,303]);
+  view.searchReturnFitRevision=5;
+  view.workerGeneration=5;
+  view.takeManualCamera();
+  settle(5,true,304);
+  assert.deepEqual(fits,[110,303]);
+});
+
+test("the automatic overview continuously follows settling positions and keeps one easing path", () => {
+  const {view}=graphViewHarness();
+  let goal=320;
+  Object.assign(view,{cameraMode:"automatic",startupPhase:"settling",startupMetrics:{},nextFrameSample:0,awaitingInitialCoordinates:false,
+    applyCameraTransform:()=>{},changedFor:()=>{},fittedCamera:()=>({scale:.90,x:goal,y:420}),visibleBounds:()=>bounds});
+  view.advanceCamera(1000,16);
+  const first=view.offset.x;
+  assert.ok(first<500&&first>490);
+  goal=420;
+  view.advanceCamera(1080,16);
+  assert.ok(view.offset.x<first&&view.offset.x>420);
+  assert.equal(view.cameraTransition,undefined);
+  view.startupPhase="complete";
+  view.workerGeneration=view.searchReturnFitRevision=4;
+  goal=385;
+  view.advanceCamera(1160,16);
+  assert.equal(view.zoomTarget.x,385);
+  view.searchReturnFitRevision=undefined;
+  goal=345;
+  view.followLiveOverview(1176);
+  assert.equal(view.zoomTarget.x,345);
+  assert.equal(view.cameraTransition,undefined);
+  for(let i=0;i<320;i++)view.advanceCamera(1192+i*16,16);
+  assert.equal(view.offset.x,345);
+});
+
+test("the settled automatic overview follows drift and leaves a manually positioned camera alone",()=>{
+  const {view}=graphViewHarness();
+  let goal={scale:1,x:500,y:400};
+  Object.assign(view,{startupPhase:"complete",startupMetrics:{cameraStableAt:1},cameraMode:"automatic",nextFrameSample:0,
+    visibleBounds:()=>bounds,fittedCamera:()=>goal,changedFor:()=>{},applyCameraTransform:()=>{}});
+  view.advanceCamera(1000,16);
+  goal={scale:1.018,x:515,y:408};
+  for(let t=1016;t<5500;t+=16)view.advanceCamera(t,16);
+  assert.deepEqual({...view.offset},{x:515,y:408});
+  assert.equal(view.scale,1.018);
+  view.takeManualCamera();
+  goal={scale:.92,x:470,y:405};
+  for(let t=5516;t<8500;t+=16)view.advanceCamera(t,16);
+  assert.deepEqual({...view.offset},{x:515,y:408});
+});
+
+test("a settled overview ignores alternating subpixel fit noise and never snaps small steps",()=>{
+  const {view}=graphViewHarness();
+  let goal={scale:1,x:500,y:400};
+  Object.assign(view,{startupPhase:"complete",startupMetrics:{cameraStableAt:1},cameraMode:"automatic",nextFrameSample:0,
+    visibleBounds:()=>bounds,fittedCamera:()=>goal,changedFor:()=>{},applyCameraTransform:()=>{}});
+  for(let i=0;i<16;i++){
+    const sign=i%2?1:-1;
+    goal={scale:1+sign*.00055,x:500+sign*.3,y:400-sign*.2};
+    view.followLiveOverview(1000+i*350);
+    assert.equal(view.zoomTarget,undefined);
+  }
+  goal={scale:1.01,x:505,y:398};
+  view.followLiveOverview(6600);
+  assert.equal(view.zoomTarget,undefined,"one noisy fit sample must not move the entire view");
+  const current={scale:1,x:0,y:0},target={scale:1.0005,x:.1,y:.09};
+  const next=stepCamera(current,target,16,540);
+  assert.ok(next.scale>1&&next.scale<target.scale);
+  assert.ok(next.x>0&&next.x<target.x);
+});
+
+test("automatic filtered framing follows confirmed results without restarting at every preview",()=>{
+  const {view}=graphViewHarness();
+  let goal={scale:.8,x:440,y:420};
+  Object.assign(view,{search:"wiki",startupPhase:"complete",startupMetrics:{cameraStableAt:1},cameraMode:"automatic",nextFrameSample:0,
+    visibleBounds:()=>bounds,fittedCamera:()=>goal,changedFor:()=>{},applyCameraTransform:()=>{}});
+  view.searchMatches.add("a.md");
+  view.advanceCamera(1000,16);
+  assert.ok(view.offset.x<500&&view.offset.x>440);
+  assert.equal(view.zoomTarget.x,440);
+  view.searchPreview=true;
+  goal={scale:.77,x:420,y:410};
+  view.advanceCamera(1250,16);
+  assert.equal(view.zoomTarget.x,440);
+  view.searchPreview=false;
+  view.advanceCamera(1450,16);
+  assert.equal(view.zoomTarget.x,420);
+  assert.equal(view.cameraTransition,undefined);
 });

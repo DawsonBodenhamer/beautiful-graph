@@ -1,5 +1,5 @@
 pub const NODE_WIDTH: usize = 10;
-pub const LINK_WIDTH: usize = 2;
+pub const LINK_WIDTH: usize = 3;
 const X: usize = 0;
 const Y: usize = 1;
 const VX: usize = 2;
@@ -7,11 +7,10 @@ const VY: usize = 3;
 const FX: usize = 4;
 const FY: usize = 5;
 const DEGREE: usize = 6;
-const RADIUS: usize = 7;
-const FIX_X: usize = 8;
-const FIX_Y: usize = 9;
+const FIX_X: usize = 7;
+const FIX_Y: usize = 8;
+const CENTER_WEIGHT: usize = 9;
 const VELOCITY_RETENTION: f64 = 0.6;
-const COLLISION_STRENGTH: f64 = 0.5;
 const MIN_DISTANCE_SQUARED: f64 = 30.0 * 30.0;
 const JIGGLE_SCALE: f64 = 1e-6;
 const BARNES_HUT_THETA_SQUARED: f64 = 0.9 * 0.9;
@@ -42,6 +41,16 @@ impl Quad {
     }
 }
 
+pub struct RimWind {
+    pub center_x: f64,
+    pub center_y: f64,
+    pub inverse_x: f64,
+    pub inverse_y: f64,
+    pub impulse: f64,
+    pub phase_x: f64,
+    pub phase_y: f64,
+}
+
 pub struct ForceConfig {
     pub alpha: f64,
     pub center: f64,
@@ -49,6 +58,7 @@ pub struct ForceConfig {
     pub link: f64,
     pub distance: f64,
     pub aspect: f64,
+    pub wind: Option<RimWind>,
 }
 
 pub fn tick(
@@ -70,13 +80,15 @@ pub fn tick(
         ]
         .iter()
         .all(|value| value.is_finite())
-        || !(1.0..=16.0 / 9.0).contains(&config.aspect)
+        || !(1.0..=2.0).contains(&config.aspect)
     {
         return Err(());
     }
     link_force(nodes, links, &config, random_state)?;
     center_and_charge(nodes, &config, random_state, quads);
-    collision(nodes, random_state);
+    if let Some(wind) = &config.wind {
+        apply_rim_wind(nodes, wind);
+    }
     integrate(nodes);
     if nodes.iter().all(|value| value.is_finite()) {
         Ok(())
@@ -111,7 +123,8 @@ fn link_force(
         let length = dx.hypot(dy);
         let source_degree = nodes[si + DEGREE].max(1.0);
         let target_degree = nodes[ti + DEGREE].max(1.0);
-        let factor = (length - config.distance) / length * config.alpha * config.link
+        let clearance = f64::from(f32::from_bits(edge[2]));
+        let factor = sibling_spring_extension(length, config.distance, clearance) / length * config.alpha * config.link
             / source_degree.min(target_degree);
         let bias = source_degree / (source_degree + target_degree);
         dx *= factor;
@@ -124,6 +137,14 @@ fn link_force(
     Ok(())
 }
 
+fn sibling_spring_extension(length: f64, rest: f64, clearance: f64) -> f64 {
+    let extension = length - rest;
+    if extension <= 0.0 || clearance <= rest {
+        return extension;
+    }
+    (length - clearance).max(0.0)
+}
+
 fn center_and_charge(
     nodes: &mut [f64],
     config: &ForceConfig,
@@ -133,8 +154,9 @@ fn center_and_charge(
     let count = nodes.len() / NODE_WIDTH;
     for index in 0..count {
         let i = index * NODE_WIDTH;
-        nodes[i + VX] -= nodes[i + X] * config.center / config.aspect * config.alpha;
-        nodes[i + VY] -= nodes[i + Y] * config.center * config.aspect * config.alpha;
+        let strength = config.center * config.alpha * nodes[i + CENTER_WEIGHT];
+        nodes[i + VX] -= nodes[i + X] * strength / config.aspect;
+        nodes[i + VY] -= nodes[i + Y] * strength * config.aspect;
     }
     build_quadtree(nodes, quads);
     if quads.is_empty() {
@@ -146,6 +168,28 @@ fn center_and_charge(
         apply_charge(0, index, nodes, quads, config, rng, &mut vx, &mut vy);
         nodes[i + VX] = vx;
         nodes[i + VY] = vy;
+    }
+}
+
+fn apply_rim_wind(nodes: &mut [f64], wind: &RimWind) {
+    for node in nodes.chunks_exact_mut(NODE_WIDTH) {
+        if node[FIX_X] != 0.0 || node[FIX_Y] != 0.0 {
+            continue;
+        }
+        let dx = node[X] - wind.center_x;
+        let dy = node[Y] - wind.center_y;
+        let ellipse_x = dx * wind.inverse_x;
+        let ellipse_y = dy * wind.inverse_y;
+        let radius_squared = ellipse_x * ellipse_x + ellipse_y * ellipse_y;
+        if radius_squared <= 0.49 {
+            continue;
+        }
+        let t = ((radius_squared.sqrt() - 0.7) / 0.33).min(1.0);
+        let distance = dx.hypot(dy);
+        let sector = 1.0 + (dx * wind.phase_x + dy * wind.phase_y) / distance;
+        let push = wind.impulse * sector * t * t * (3.0 - 2.0 * t) / distance;
+        node[VX] -= dy * push;
+        node[VY] += dx * push;
     }
 }
 
@@ -292,40 +336,6 @@ fn apply_charge(
     *vy += dy * scale;
 }
 
-fn collision(nodes: &mut [f64], rng: &mut u32) {
-    let count = nodes.len() / NODE_WIDTH;
-    for left in 0..count {
-        for right in left + 1..count {
-            let a = left * NODE_WIDTH;
-            let b = right * NODE_WIDTH;
-            let radius_a = nodes[a + RADIUS].max(60.0);
-            let radius_b = nodes[b + RADIUS].max(60.0);
-            let radius = radius_a + radius_b;
-            let mut dx = nodes[a + X] + nodes[a + VX] - nodes[b + X] - nodes[b + VX];
-            let mut dy = nodes[a + Y] + nodes[a + VY] - nodes[b + Y] - nodes[b + VY];
-            if dx == 0.0 {
-                dx = jiggle(rng);
-            }
-            if dy == 0.0 {
-                dy = jiggle(rng);
-            }
-            let distance_squared = dx * dx + dy * dy;
-            if distance_squared >= radius * radius {
-                continue;
-            }
-            let distance = distance_squared.sqrt();
-            let factor = (radius - distance) / distance * COLLISION_STRENGTH;
-            let share = radius_b * radius_b / (radius_a * radius_a + radius_b * radius_b);
-            dx *= factor;
-            dy *= factor;
-            nodes[a + VX] += dx * share;
-            nodes[a + VY] += dy * share;
-            nodes[b + VX] -= dx * (1.0 - share);
-            nodes[b + VY] -= dy * (1.0 - share);
-        }
-    }
-}
-
 fn integrate(nodes: &mut [f64]) {
     for node in nodes.chunks_exact_mut(NODE_WIDTH) {
         if node[FIX_X] == 0.0 {
@@ -354,13 +364,13 @@ fn jiggle(state: &mut u32) -> f64 {
 mod tests {
     use super::*;
 
-    fn node(x: f64, y: f64, radius: f64) -> [f64; NODE_WIDTH] {
-        [x, y, 0.0, 0.0, 0.0, 0.0, 1.0, radius, 0.0, 0.0]
+    fn node(x: f64, y: f64) -> [f64; NODE_WIDTH] {
+        [x, y, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
     }
 
     #[test]
     fn center_damping_and_integration_are_finite() {
-        let mut nodes = node(100.0, -50.0, 60.0).to_vec();
+        let mut nodes = node(100.0, -50.0).to_vec();
         nodes[VX] = 2.0;
         nodes[VY] = -1.0;
         tick(
@@ -373,6 +383,7 @@ mod tests {
                 link: 1.0,
                 distance: 250.0,
                 aspect: 1.0,
+                wind: None,
             },
             &mut 1,
             &mut Vec::new(),
@@ -384,14 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn expanded_collision_radius_separates_predicted_positions() {
-        let mut nodes = [node(0.0, 0.0, 72.0), node(90.0, 0.0, 60.0)].concat();
-        collision(&mut nodes, &mut 1);
-        assert!(nodes[VX] < 0.0);
-        assert!(nodes[NODE_WIDTH + VX] > 0.0);
-    }
-
-    #[test]
     fn invalid_memory_shapes_and_links_fail_closed() {
         let config = ForceConfig {
             alpha: 1.0,
@@ -400,9 +403,10 @@ mod tests {
             link: 1.0,
             distance: 250.0,
             aspect: 1.0,
+            wind: None,
         };
         assert!(tick(&mut [0.0], &[], config, &mut 1, &mut Vec::new()).is_err());
-        let mut nodes = node(0.0, 0.0, 60.0).to_vec();
+        let mut nodes = node(0.0, 0.0).to_vec();
         let config = ForceConfig {
             alpha: 1.0,
             center: 0.1,
@@ -410,13 +414,14 @@ mod tests {
             link: 1.0,
             distance: 250.0,
             aspect: 1.0,
+            wind: None,
         };
-        assert!(tick(&mut nodes, &[0, 4], config, &mut 1, &mut Vec::new()).is_err());
+        assert!(tick(&mut nodes, &[0, 4, 0], config, &mut 1, &mut Vec::new()).is_err());
     }
 
     #[test]
     fn zero_distance_jiggle_is_deterministic() {
-        let initial = [node(0.0, 0.0, 60.0), node(0.0, 0.0, 60.0)].concat();
+        let initial = [node(0.0, 0.0), node(0.0, 0.0)].concat();
         let mut first = initial.clone();
         let mut second = initial;
         let config = || ForceConfig {
@@ -426,6 +431,7 @@ mod tests {
             link: 1.0,
             distance: 250.0,
             aspect: 1.0,
+            wind: None,
         };
         tick(&mut first, &[], config(), &mut 1, &mut Vec::new()).unwrap();
         tick(&mut second, &[], config(), &mut 1, &mut Vec::new()).unwrap();
@@ -434,7 +440,7 @@ mod tests {
 
     #[test]
     fn non_finite_state_is_rejected() {
-        let mut nodes = node(f64::NAN, 0.0, 60.0).to_vec();
+        let mut nodes = node(f64::NAN, 0.0).to_vec();
         let config = ForceConfig {
             alpha: 1.0,
             center: 0.1,
@@ -442,6 +448,7 @@ mod tests {
             link: 1.0,
             distance: 250.0,
             aspect: 1.0,
+            wind: None,
         };
         assert!(tick(&mut nodes, &[], config, &mut 1, &mut Vec::new()).is_err());
     }

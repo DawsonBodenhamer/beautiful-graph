@@ -1,9 +1,8 @@
+import { DEFAULT_FORCES, MAX_HORIZONTAL_STRETCH } from "./defaults.ts";
 import type {GraphEdge,GraphForces} from "./types.ts";
 import type {WorkerNode} from "./worker-protocol.ts";
 
-export const WASM_ABI_VERSION=2;
-export const COLLISION_RADIUS_FLOOR=60;
-export const COLLISION_STRENGTH=.5;
+export const WASM_ABI_VERSION=7;
 export const REPULSION_MIN_DISTANCE=30;
 export const BARNES_HUT_THETA=.9;
 
@@ -20,13 +19,55 @@ export interface SearchForces {
 export type SimulationNode={id:string;x:number;y:number;degree:number;radius:number;vx:number;vy:number;fx:number|null;fy:number|null};
 export type SimulationMemory={nodes:number;links:number;heapBytes:number};
 
+export interface RimWind {
+  centerX: number;
+  centerY: number;
+  inverseRadiusX: number;
+  inverseRadiusY: number;
+  impulse: number;
+  phaseX?: number;
+  phaseY?: number;
+}
+export interface ContactPairSample {
+  a:number;
+  b:number;
+  x:number;
+  y:number;
+  radiusA:number;
+  radiusB:number;
+  corrections:number;
+  correction:number;
+  before:number;
+  after:number;
+}
+
+export interface ContactDiagnostics {
+  passes:number;
+  corrections:number;
+  limitedPairs:number;
+  deepestPaintedOverlap:number;
+  largestCorrection:number;
+  remainingPaintedPairs?:number;
+  deepestRemainingPaintedOverlap?:number;
+  hotContacts?:ContactPairSample[];
+  siblingLinks?:number;
+  siblingLinksInCushion?:number;
+}
+
+export interface SimulationControls {
+  contactDiagnostics?:ContactDiagnostics;
+  centerWeights?: ReadonlyMap<string, number>;
+  wind?: RimWind;
+}
+
 export interface SimulationEngine {
   readonly kind:EngineKind;
   reconcile(nodes:WorkerNode[],edges:GraphEdge[]):void;
   updateForces(forces:GraphForces):void;
   updateWeights(weights:Array<{id:string;degree:number;radius:number}>):void;
+  setContactMargin(margin: number): void;
   setPin(id:string,x:number|null,y:number|null):void;
-  tick(alpha:number,search?:SearchForces):void;
+  tick(alpha:number,search?:SearchForces,controls?:SimulationControls):void;
   snapshot():readonly SimulationNode[];
   memoryUsage():SimulationMemory;
   dispose():void;
@@ -64,13 +105,9 @@ export function toSimulationForces(forces:GraphForces):SimulationForces{
   const repel=Math.max(0,forces.repel);
   return{
     center:curvedForce(forces.center),
-    aspect:Math.sqrt(Math.max(1,Math.min(16/9,Number.isFinite(forces.aspect)?forces.aspect!:1))),
+    aspect:Math.sqrt(Math.max(1,Math.min(MAX_HORIZONTAL_STRETCH,Number.isFinite(forces.aspect)?forces.aspect!:DEFAULT_FORCES.aspect!))),
     charge:-Math.max(1,repel*repel*repel),
     link:curvedForce(forces.link),
     distance:Math.max(30,Math.min(500,Number.isFinite(forces.distance)?forces.distance:250)),
   };
-}
-
-export function effectiveCollisionRadius(renderedRadius:number):number{
-  return Math.max(COLLISION_RADIUS_FLOOR,Number.isFinite(renderedRadius)?renderedRadius:COLLISION_RADIUS_FLOOR);
 }

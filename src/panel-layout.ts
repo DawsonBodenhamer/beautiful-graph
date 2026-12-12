@@ -1,3 +1,4 @@
+import type { PanelState } from "./types.ts";
 export type PanelAnchor="top-left"|"top-right"|"bottom-left"|"bottom-right";
 export const PANEL_MARGIN=.03;
 
@@ -15,4 +16,15 @@ export function resolvePanelPosition(id:string,pinned:boolean,stateX:number,stat
     x:Math.max(marginX,Math.min(hostWidth-panelWidth-marginX,stateX*hostWidth)),
     y:Math.max(marginY,Math.min(hostHeight-panelHeight-marginY,stateY*hostHeight))
   };
+}
+
+/** The four current panels share a single collapsed state. Ignore obsolete panel entries. */
+export function loadPanelStates(stored?: Record<string, PanelState>): Record<string, PanelState> {
+  const states: Record<string, PanelState> = {};
+  const ids = ["groups", "forces", "display", "ambience"] as const;
+  const collapsed = !ids.some(id => stored?.[id]?.collapsed === false);
+  for (const id of ids) {
+    states[id] = { visible: true, pinned: true, autoHeight: true, width: .13, ...stored?.[id], collapsed };
+  }
+  return states;
 }

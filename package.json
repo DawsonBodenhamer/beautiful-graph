@@ -1,6 +1,6 @@
 {
   "name": "beautiful-graph",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "A cinematic, GPU-rendered knowledge graph for Obsidian desktop.",
   "main": "main.js",
   "type": "module",

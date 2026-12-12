@@ -67,7 +67,22 @@
 .beautiful-graph-toolbar{bottom:3%}
 .beautiful-root-toggle{box-sizing:border-box;min-width:15px;min-height:15px;aspect-ratio:1}
 .beautiful-panel-groups{height:442px}.beautiful-panel-forces{height:321px}.beautiful-panel-display{height:403px}
-.beautiful-graph-loading{position:absolute;left:50%;top:50%;z-index:4;transform:translate(-50%,-50%);color:var(--text-muted);font-size:12px;letter-spacing:.04em;pointer-events:none}
+.beautiful-graph-view { isolation: isolate; }
+.beautiful-graph-startup-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 2147483647;
+  background: #000;
+  pointer-events: none;
+  animation: beautiful-graph-fade-in 2.5s cubic-bezier(.45, 0, .35, 1) both;
+}
+@keyframes beautiful-graph-fade-in {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beautiful-graph-startup-curtain { animation-duration: .01ms; }
+}
 /* Revision 27: normalize graph action buttons to the Forces/Display baseline. */
 .beautiful-graph-toolbar{gap:6px}.beautiful-graph-toolbar button,.beautiful-gui-dock button{box-sizing:border-box;height:22px;min-height:22px;padding:2px 9px;font-size:11px;line-height:1.15}
 .beautiful-palette-row,.beautiful-preset-row{gap:6px}.beautiful-group-actions{gap:6px;margin:6px 0 0}.beautiful-groups-footer .beautiful-preset-row{margin-top:6px}
@@ -82,13 +97,9 @@
 .beautiful-graph-canvas{z-index:2}.beautiful-graph-canvas>canvas{display:block;width:100%;height:100%}
 .beautiful-dust-foreground{z-index:3}
 .beautiful-panel-ambience{right:5%;top:5%;width:247px}
-.beautiful-ambience-global{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 12px 7px;border-bottom:1px solid #23313a}
+.beautiful-ambience-global{display:grid;grid-template-columns:1fr;gap:6px;padding:0 12px 7px;border-bottom:1px solid #23313a}
 .beautiful-ambience-global button{height:22px;min-height:22px;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--interactive-normal);box-shadow:var(--input-shadow);color:var(--text-normal)}
 .beautiful-panel-ambience.is-collapsed .beautiful-ambience-global{display:none}
-.beautiful-panel-ambience.is-collapsed.is-all-collapsed .beautiful-ambience-global{display:grid;grid-template-columns:1fr;padding-top:0;border-bottom:0}
-.beautiful-panel-ambience.is-collapsed.is-all-collapsed{min-height:70px;resize:none}
-.beautiful-panel-ambience.is-all-collapsed .beautiful-gui-reset{display:none}
-.beautiful-panel-ambience.is-all-collapsed .beautiful-gui-collapse{grid-column:1/-1}
 .beautiful-gui-dock{display:none}
 .beautiful-graph-view.is-single-panel .beautiful-gui-dock{display:flex}
 
@@ -101,3 +112,168 @@
 .beautiful-graph-view.beautiful-graph-view .beautiful-graph-panel button.beautiful-group-color-reset{width:16px;min-width:16px;height:18px;min-height:18px}
 .beautiful-graph-view.beautiful-graph-view .beautiful-graph-panel button.beautiful-numeric-reset{width:18px;min-width:18px;height:18px;min-height:18px}
 .beautiful-graph-view.beautiful-graph-view .beautiful-graph-panel input.beautiful-numeric-readout{box-sizing:border-box;width:60px;min-width:60px;height:20px;min-height:20px;padding:1px 4px;border:1px solid #344752;border-radius:3px;background:#080d13;box-shadow:none;color:#eef5f7}
+
+.beautiful-selection-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.beautiful-selection-overlay path {
+  fill: #44d7b61a;
+  fill-rule: evenodd;
+  stroke: #8fe4d4b3;
+  stroke-width: 1px;
+  stroke-linejoin: round;
+}
+.beautiful-graph-gestures {
+  position: absolute;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  max-width: calc(100% - 12px);
+  color: #a6b8c6;
+  font-size: 11px;
+  line-height: 1.55;
+  text-shadow: 0 1px 4px #071018;
+  pointer-events: none;
+}
+.beautiful-graph-gesture-input { color: #bdcbd5; }
+.beautiful-graph-toolbar .beautiful-persistent-motion {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 0 0 0 2px;
+  padding: 0;
+  accent-color: #44d7b6;
+}
+
+/* Noto Color Emoji, bundled fallback font. https://github.com/googlefonts/noto-emoji
+Copyright 2021 Google Inc. All Rights Reserved.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+---------------------------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+---------------------------------------------------------------------------
+
+PREAMBLE
+
+The goals of the Open Font License (OFL) are to stimulate worldwide development
+of collaborative font projects, to support the font creation efforts of academic
+and linguistic communities, and to provide a free and open framework in which
+fonts may be shared and improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and redistributed
+freely as long as they are not sold by themselves. The fonts, including any
+derivative works, can be bundled, embedded, redistributed and/or sold with any
+software provided that any reserved names are not used by derivative works. The
+fonts and derivatives, however, cannot be released under any other type of license.
+The requirement for fonts to remain under this license does not apply to any
+document created using the fonts or their derivatives.
+
+DEFINITIONS
+
+"Font Software" refers to the set of files released by the Copyright Holder(s) under
+this license and clearly marked as such. This may include source files, build
+scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the copyright
+statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting, or
+substituting -- in part or in whole -- any of the components of the Original Version,
+by changing formats or by porting the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical writer or other
+person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of the
+Font Software, to use, study, copy, merge, embed, modify, redistribute, and sell
+modified and unmodified copies of the Font Software, subject to the following
+conditions:
+
+1) Neither the Font Software nor any of its individual components, in Original or
+Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled, redistributed
+and/or sold with any software, provided that each copy contains the above copyright
+notice and this license. These can be included either as stand-alone text files,
+human-readable headers or in the appropriate machine-readable metadata fields within
+text or binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font Name(s) unless
+explicit written permission is granted by the corresponding Copyright Holder. This
+restriction only applies to the primary font name as presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software shall
+not be used to promote, endorse or advertise any Modified Version, except to
+acknowledge the contribution(s) of the Copyright Holder(s) and the Author(s) or with
+their explicit written permission.
+
+5) The Font Software, modified or unmodified, in part or in whole, must be distributed
+entirely under this license, and must not be distributed under any other license. The
+requirement for fonts to remain under this license does not apply to any document
+created using the Font Software.
+
+TERMINATION
+
+This license becomes null and void if any of the above conditions are not met.
+
+DISCLAIMER
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER
+RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR
+INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+*/
+.beautiful-graph-view.beautiful-graph-view .beautiful-graph-panel input.beautiful-group-icon {
+  font-family: "Graph Emoji", var(--font-interface), "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji";
+}
+
+.beautiful-group-shortcuts {
+  position: absolute;
+  z-index: 9;
+  display: flex;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 23%;
+  overflow: auto;
+}
+.beautiful-group-shortcuts[hidden] { display: none; }
+.beautiful-group-shortcuts .beautiful-group-shortcut {
+  box-sizing: border-box;
+  height: 22px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--group-color) 36%, #263642);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--group-color) 13%, #0a1219);
+  box-shadow: none;
+  color: #cbd8e0;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.beautiful-group-shortcuts .beautiful-group-shortcut:hover,
+.beautiful-group-shortcuts .beautiful-group-shortcut[aria-pressed="true"] {
+  border-color: var(--group-color);
+  background: color-mix(in srgb, var(--group-color) 30%, #0a1219);
+  color: #f2f7fa;
+}

@@ -5,7 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.1.1] - Unreleased
+## [2.2.0] - Unreleased
+
+### Added
+- **Graph selection and copying**
+  - Draw a freehand selection by left-dragging on empty space, or draw a rectangle by right-dragging. Press Ctrl+C or Ctrl+Shift+C to copy the selected notes’ absolute paths as a Markdown list. Selected notes have a brighter halo than related notes, even with Glow turned off.
+- **Drift Force**
+  - Keep the graph drifting gently in its natural direction after it settles. Use the checkbox beside Recenter graph to turn drift off, or set its strength in Forces. Drift is on by default and pauses during search and selection.
+- **Pinned labels**
+  - Right-click a note and choose **Always show label**. Pins survive restarts and follow notes when they move or are renamed.
+- **Folder bubble shortcuts**
+  - Hover a group below the collapsed Groups panel to preview its bubble. Click to pin it. Multiple bubbles can stay open.
+
+### Changed
+- **Navigation and panels**
+  - Hold the middle mouse button and drag to pan. Pan and recenter now ease to a stop.
+  - Any panel header expands or collapses all panels together. Panels start collapsed on a fresh install and remember their state.
+- **Search**
+  - The graph starts rearranging with the first matches while it continues searching note contents. Nodes resize based on the links visible in the results, and smaller matches are easier to pick in narrow searches. Index nodes keep their usual size.
+  - When you clear a search, related notes return from nearby edges in waves and their links fade back in. The camera follows the graph as it settles, including on startup.
+- **Labels**
+  - Label Threshold replaces Text Fade with a minimum on-screen node size. It applies across the full graph and search and carries forward existing settings and presets. Narrow searches show a label even if all results fall below the threshold.
+  - Ordinary note titles display in full. Long identifiers can still shorten without cutting surrounding words. Group and root index labels stay visible at any zoom.
+  - Labels glide to nearby positions, and thicker tethers follow the rounded edge of each label.
+- **Graph appearance**
+  - Tightly clustered notes have more room between them. Node halos have a bright rim and a softer colored glow. Drop Shadow Intensity also applies to icons, which support more emoji offline.
+  - Group and root index nodes are 10% larger than the biggest natural hub. Horizontal Stretch now goes up to 2 and defaults to 1.7. Label Size defaults to 110%, and Node Size, Link Size, Lens Radius, and the default Raw, Wiki, and Root icons have been updated.
+  - Folder bubbles animate in and out and follow their folders with steadier outlines. The graph opens with a fade from black.
+- **Ambience**
+  - Dust fills the pane during pan and zoom, with three layers that move at different depths. Density replaces Count, and Saturation and Brightness now run from 0 to 100. Saved palettes and presets keep their appearance.
+
+### Fixed
+- **Keyboard shortcuts**
+  - Fixed Escape switching to another Obsidian tab when clearing a graph search. Graph settings undo and redo now work while the search field has focus.
 
 ---
 

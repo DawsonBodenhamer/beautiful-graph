@@ -23,7 +23,8 @@ export function effectiveGroup(path:string,groups:GraphGroup[]):GraphGroup|undef
 export function nodeAllowed(path:string,groups:GraphGroup[],otherVisible:boolean):boolean{const matches=groups.filter(g=>inFolder(path,g.root));if(!matches.length)return otherVisible;return matches.every(g=>g.visible)}
 export function displayDirectory(value:string,replaceUnderscores:boolean,capitalize:boolean):string{let out=replaceUnderscores?value.replaceAll("_"," "):value;return capitalize?out.replace(/(^|[ _-])[a-z]/g,m=>m.toUpperCase()):out}
 export function normalizeIcon(value:string):string{const text=value.trim();if(!text)return "";const Segmenter=(Intl as unknown as {Segmenter?:new(...args:unknown[])=>{segment:(s:string)=>Iterable<{segment:string}>}}).Segmenter;return Segmenter?[...new Segmenter(undefined,{granularity:"grapheme"}).segment(text)][0]?.segment??"":[...text][0]??""}
-export function defaultGroupIcon(root:string):string{const name=root.split("/")[0]?.toLowerCase();return name==="dev"?"🛠️":name==="outputs"?"📦":name==="raw"?"🧺":name==="wiki"?"📜":"📁"}
+export const DEFAULT_ROOT_ICON = "🪾";
+export function defaultGroupIcon(root:string):string{const name=root.split("/")[0]?.toLowerCase();return name==="dev"?"🛠️":name==="outputs"?"📦":name==="raw"?"🪨":name==="wiki"?"🔗":"📁"}
 export function inferGroups(nodes:GraphNode[],paletteId=BEAUTIFUL_DEFAULT):GraphGroup[]{const roots=[...new Set(nodes.map(n=>n.path.split("/")[0]).filter((root):root is string=>!!root&&nodes.some(n=>n.path.startsWith(`${root}/`))))].sort(),groups=roots.map((root,i)=>({id:`auto:${root}`,root,color:"",icon:defaultGroupIcon(root),visible:true,origin:"auto" as const,order:i}));applyPaletteColors(groups,paletteId);return groups}
 
 export function analyzeAutoGroups(nodes:GraphNode[],_edges:GraphEdge[],existing:GraphGroup[],paletteId=BEAUTIFUL_DEFAULT):{groups:GraphGroup[];added:number;retained:number;removed:number;covered:number}{

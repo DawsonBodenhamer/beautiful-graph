@@ -2,14 +2,39 @@ export interface CameraViewport { width:number; height:number; insetTop?:number;
 export interface CameraTransform { scale:number; x:number; y:number }
 export interface GraphBounds { minX:number; maxX:number; minY:number; maxY:number }
 
-export function stepCamera(current: CameraTransform, goal: CameraTransform, deltaMS: number): CameraTransform {
+export const RECENTER_DURATION_MS = 700;
+const PAN_GLIDE_MS = 430;
+
+export function panGlide(camera:CameraTransform,vx:number,vy:number):{target:CameraTransform;duration:number} {
+  const speed=Math.hypot(vx,vy);
+  const reach=Math.min(PAN_GLIDE_MS/3,108/Math.max(.01,speed));
+  return {target:{scale:camera.scale,x:camera.x+vx*reach,y:camera.y+vy*reach},duration:PAN_GLIDE_MS};
+}
+
+export function cameraTransitionProgress(progress:number,mode:"pan"|"recenter"):number {
+  const t=Math.max(0,Math.min(1,progress));
+  return mode==="pan"?1-(1-t)**3:t**3*(10+t*(-15+6*t));
+}
+
+export function stepCamera(current: CameraTransform, goal: CameraTransform, deltaMS: number, responseMS = 170): CameraTransform {
   const dx = goal.x - current.x, dy = goal.y - current.y;
-  const blend = 1 - Math.exp(-deltaMS / 170);
+  const blend = 1 - Math.exp(-deltaMS / responseMS);
   const distance = Math.hypot(dx, dy);
-  const pan = distance > .2 ? Math.min(blend, deltaMS * 1.75 / distance) : 1;
+  const pan = distance>0?Math.min(blend,deltaMS*1.75/distance):blend;
   const scaleDelta = Math.log(goal.scale / current.scale);
-  const zoom = Math.abs(scaleDelta) > .001 ? Math.min(blend, deltaMS * .0025 / Math.abs(scaleDelta)) : 1;
+  const zoom = scaleDelta!==0?Math.min(blend,deltaMS*.0025/Math.abs(scaleDelta)):blend;
   return { x: current.x + dx * pan, y: current.y + dy * pan, scale: current.scale * Math.exp(scaleDelta * zoom) };
+}
+
+export function cameraScreenDelta(from:CameraTransform,to:CameraTransform,viewport:CameraViewport):number {
+  const center=viewportCenter(viewport),ratio=to.scale/from.scale;
+  const pan=Math.hypot(to.x-center.x-(from.x-center.x)*ratio,to.y-center.y-(from.y-center.y)*ratio);
+  return pan+Math.abs(ratio-1)*Math.hypot(center.width,center.height)/2;
+}
+
+export function medianCameraTarget(a:CameraTransform,b:CameraTransform,c:CameraTransform):CameraTransform {
+  const median=(first:number,second:number,third:number)=>Math.max(Math.min(first,second),Math.min(Math.max(first,second),third));
+  return {x:median(a.x,b.x,c.x),y:median(a.y,b.y,c.y),scale:median(a.scale,b.scale,c.scale)};
 }
 
 export function radiusAwareBounds(nodes:ReadonlyArray<{x:number;y:number;radius:number}>):GraphBounds|undefined{

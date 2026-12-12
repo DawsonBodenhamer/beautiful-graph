@@ -78,3 +78,35 @@ export function relaxLabelCollisions<T extends CollisionLabel>(labels:T[],option
   }
   return residual;
 }
+
+type LabelFootprint = { x:number;y:number;halfWidth:number;halfHeight:number };
+
+/** Screen-space occupancy for labels whose tethered positions still collide. */
+export class LabelFootprints {
+  private readonly cellSize = 96;
+  private cells = new Map<string, LabelFootprint[]>();
+
+  fits(x:number,y:number,width:number,height:number):boolean {
+    return this.admit(x,y,width,height,false,false);
+  }
+
+  admit(x:number,y:number,width:number,height:number,required=false,reserve=true): boolean {
+    const halfWidth=width/2+2,halfHeight=height/2+2;
+    const startX=Math.floor((x-halfWidth)/this.cellSize),endX=Math.floor((x+halfWidth)/this.cellSize);
+    const startY=Math.floor((y-halfHeight)/this.cellSize),endY=Math.floor((y+halfHeight)/this.cellSize);
+    const keys: string[]=[];
+    for(let row=startY;row<=endY;row++)for(let column=startX;column<=endX;column++){
+      const key=column+","+row,bucket=this.cells.get(key);
+      if(!required&&bucket?.some(other=>Math.abs(x-other.x)<halfWidth+other.halfWidth &&
+        Math.abs(y-other.y)<halfHeight+other.halfHeight))return false;
+      keys.push(key);
+    }
+    if(!reserve)return true;
+    const box={x,y,halfWidth,halfHeight};
+    for(const key of keys){
+      const bucket=this.cells.get(key);
+      if(bucket)bucket.push(box);else this.cells.set(key,[box]);
+    }
+    return true;
+  }
+}

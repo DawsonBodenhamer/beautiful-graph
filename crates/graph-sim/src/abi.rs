@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
-use crate::simulation::{tick, ForceConfig, Quad, LINK_WIDTH, NODE_WIDTH};
+use crate::simulation::{tick, ForceConfig, Quad, RimWind, LINK_WIDTH, NODE_WIDTH};
 
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 7;
 static STATE: Mutex<State> = Mutex::new(State::new());
 
 struct State {
@@ -52,6 +52,13 @@ pub extern "C" fn bg_tick(
     link: f64,
     distance: f64,
     aspect: f64,
+    wind_x: f64,
+    wind_y: f64,
+    wind_inverse_x: f64,
+    wind_inverse_y: f64,
+    wind_impulse: f64,
+    wind_phase_x: f64,
+    wind_phase_y: f64,
 ) -> i32 {
     let mut state = STATE.lock().expect("simulation state poisoned");
     if node_count.saturating_mul(NODE_WIDTH) > state.nodes.len()
@@ -75,6 +82,15 @@ pub extern "C" fn bg_tick(
             link,
             distance,
             aspect,
+            wind: (wind_impulse.abs() > 0.0).then_some(RimWind {
+                center_x: wind_x,
+                center_y: wind_y,
+                inverse_x: wind_inverse_x,
+                inverse_y: wind_inverse_y,
+                impulse: wind_impulse,
+                phase_x: wind_phase_x,
+                phase_y: wind_phase_y,
+            }),
         },
         random_state,
         quads,

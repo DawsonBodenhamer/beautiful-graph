@@ -1,5 +1,23 @@
 import { viewportCenter, type CameraViewport } from "./camera.ts";
 
+export function nodeConnectionSize(importance:number,category:string):{radius:number;hub:boolean} {
+  const hub=importance>=12;
+  const radius=Math.min(24,3.5+Math.log2(importance+1)*2.2)*(hub?1.5:category==="Other"?.55:1);
+  return {radius,hub};
+}
+
+export function searchNodeSizeMultiplier(visiblePeak:number,overviewPeak:number):number {
+  return visiblePeak>0?Math.max(1,overviewPeak/visiblePeak):1;
+}
+
+export function sparseSearchRadiusLift(visible:number,eligible:number):number {
+  if(visible<=0||visible>=eligible)return 0;
+  const retainedFraction=visible/eligible;
+  // Fewer visible bodies leave more room for the smaller ones. Fade the
+  // adjustment to zero when a query keeps almost the whole graph.
+  return .56*(1-retainedFraction**2)/(1+(visible/220)**1.5);
+}
+
 export interface ResultRadiusRange { min:number; max:number; density:number }
 
 export function worldNodeRadius(radius:number,nodeSize:number,minimum:number,context:boolean,range?:ResultRadiusRange):number {

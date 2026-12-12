@@ -67,13 +67,13 @@ test("collision weights change only when the effective floor or expanded radius 
 });
 
 test("presentation systems do not write coordinates or add family and satellite worker fields",()=>{
-  const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8"),lens=view.slice(view.indexOf("private updateFolderLens"),view.indexOf("private pointInLensContour")),protocol=readFileSync(new URL("../src/worker-protocol.ts",import.meta.url),"utf8");
+  const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8"),lens=view.slice(view.indexOf("private updateFolderLens"),view.indexOf("private handleFolderTap")),protocol=readFileSync(new URL("../src/worker-protocol.ts",import.meta.url),"utf8");
   assert.doesNotMatch(lens,/\.x\s*=|\.y\s*=|postMessage/);assert.doesNotMatch(protocol,/family|satellite/i);
 });
 
 test("label interpolation settles and releases the render idle window",()=>{const idle=new RenderIdleWindow();let current={x:0,y:-40},target={x:32,y:4},moving=true,frames=0;while(moving&&frames++<600){const next=interpolateLabelOffset(current,target,16),settled=Math.hypot(next.x-target.x,next.y-target.y)<.02;current=settled?target:next;moving=!settled;idle.changed()}assert.equal(moving,false);for(let frame=0;frame<=RENDER_IDLE_FRAME_LIMIT;frame++)assert.equal(idle.nextFrame(),true);assert.equal(idle.nextFrame(),false)});
 
-test("lens work skips inactive layers and receives an explicit final sleep pass",()=>{const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8");assert.match(view,/lensGeometryDirty\)\{if\(!this\.activeLenses\.size&&!this\.lensShapes\.size\)\{this\.lensGeometryDirty=false\}/);assert.match(view,/else if\(!this\.zoomAnimating&&now-this\.lastTerritoryUpdate>80\)/);assert.match(view,/message\.type==="sleep"[\s\S]*this\.lensGeometryDirty=true;this\.presentationInvalidation\.mark\(PresentationDirty\.Lens\)/)});
+test("lens work skips inactive layers and receives an explicit final sleep pass",()=>{const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8");assert.match(view,/if\(!this\.hasDisplayedLenses\(\)&&!this\.lensShapes\.size\)this\.lensGeometryDirty=false/);assert.match(view,/now-this\.lastTerritoryUpdate>=\(this\.lensAnimating\?32:100\)/);assert.match(view,/message\.type==="sleep"[\s\S]*this\.lensGeometryDirty=true;this\.presentationInvalidation\.mark\(PresentationDirty\.Lens\)/)});
 
 test("retained visual systems remain attached to the isolated renderer",()=>{const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8");for(const signature of [/getNodeTexture/,/ensureIcon/,/drawLabelBackground/,/applyFocusFrame/,/applySearch/,/updateFolderLens/,/createGroupsPanel/,/createForcesPanel/,/createDisplayPanel/,/placeLinkSprite/])assert.match(view,signature)});
 test("active pointer drag retains focus layers without full-scene blur",()=>{const view=readFileSync(new URL("../src/graph-view.ts",import.meta.url),"utf8");assert.match(view,/scene\.filters=this\.focusProgress>\.01&&!this\.dragged\?\[this\.focusBlur\]:\[\]/)});

@@ -66,3 +66,30 @@ test("a saved name stays in its preset field and survives a panel rebuild",()=>{
   assert.deepEqual(loaded,presets.Dawson);
   assert.notEqual(loaded,presets.Dawson);
 });
+
+test("graph undo and redo own the shortcuts while the graph search retains its caret",()=>{
+  const {view}=graphViewHarness();
+  const search={value:"kingmaker",selectionStart:2,selectionEnd:2};
+  const history={disabled:false};
+  const document={activeElement:search,hasFocus:()=>true,querySelectorAll:()=>[],body:{}};
+  view.contentEl.ownerDocument=document;
+  view.contentEl.querySelector=()=>history;
+  view.app.workspace={getActiveViewOfType:()=>view};
+  view.searchInput=search;
+  const calls:string[]=[];
+  view.undoSettings=()=>calls.push("undo");
+  view.redoSettings=()=>calls.push("redo");
+  const press=(shiftKey:boolean)=>{
+    const event={target:search,key:shiftKey?"Z":"z",ctrlKey:true,shiftKey,defaultPrevented:false,
+      preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){}};
+    view.handleGraphKey(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(press(false),true);
+  assert.equal(press(true),true);
+  history.disabled=true;
+  assert.equal(press(false),false);
+  assert.deepEqual(calls,["undo","redo"]);
+  assert.equal(document.activeElement,search);
+  assert.deepEqual([search.value,search.selectionStart,search.selectionEnd],["kingmaker",2,2]);
+});

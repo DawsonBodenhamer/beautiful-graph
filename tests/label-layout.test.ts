@@ -18,15 +18,28 @@ test("tether follows an arbitrary-side label and meets both opaque boundaries",(
   close(Math.hypot(tether.start.x-node.x,tether.start.y-node.y),10);assert.ok(tether.end.x<label.x&&tether.end.y<label.y);
 });
 
-test("interpolation orbits continuously around the node without snapping through it",()=>{const current=labelAnchorOffset({x:0,y:-1},10,30,10,6),target=labelAnchorOffset({x:1,y:0},10,30,10,6),first=interpolateLabelOffset(current,target,16),second=interpolateLabelOffset(first,target,16),angles=[current,first,second,target].map(point=>Math.atan2(point.y,point.x));assert.ok(angles[0]!<angles[1]!&&angles[1]!<angles[2]!&&angles[2]!<angles[3]!);assert.ok(Math.hypot(first.x,first.y)>0&&Math.hypot(second.x,second.y)>0)});
+test("opposite-side labels pass straight through the owner's center",()=>{
+  const start={x:0,y:-50},target={x:0,y:50},motion={vx:0,vy:0};
+  let current=start;
+  let crossed=false;
+  for(let frame=0;frame<300;frame++){
+    const next=interpolateLabelOffset(current,target,16,670,85,motion);
+    assert.equal(next.x,0);
+    assert.ok(next.y>=current.y);
+    if(Math.abs(next.y)<2)crossed=true;
+    current=next;
+  }
+  assert.equal(crossed,true);
+  assert.ok(Math.abs(current.y-target.y)<.01);
+});
 
 test("position enforces the current zoom clearance while preserving direction",()=>{const offset=labelAnchorOffset({x:1,y:0},10,30,10,6),zoomed=labelScreenPosition({x:0,y:0},40,30,10,6,offset);assert.deepEqual(zoomed,{x:82,y:0})});
 test("offset interpolation is velocity bounded",()=>{const current={x:0,y:-40},target={x:240,y:0},next=interpolateLabelOffset(current,target,16);assert.ok(Math.hypot(next.x-current.x,next.y-current.y)<=420*.016+.0001)});
 test("label reveal eases over time and converges exactly",()=>{let reveal=0,frames=0;while(reveal!==1&&frames++<300)reveal=interpolateLabelReveal(reveal,1,16);assert.equal(reveal,1);assert.ok(frames>5);const firstOut=interpolateLabelReveal(reveal,0,16);assert.ok(firstOut>0&&firstOut<1)});
 
 test("damped orbital motion is frame-rate independent and converges without a persistent bounce",()=>{
-  const target={x:40,y:-50},run=(dt:number)=>{const motion={angularVelocity:0,radialVelocity:0};let point={x:0,y:-60};for(let time=0;time<3000;time+=dt)point=interpolateLabelOffset(point,target,dt,320,1000,motion);return{point,motion}};
-  const a=run(10),b=run(20);assert.ok(Math.hypot(a.point.x-b.point.x,a.point.y-b.point.y)<1e-7);assert.ok(Math.hypot(a.point.x-target.x,a.point.y-target.y)<.001);assert.ok(Math.abs(a.motion.angularVelocity)<.001&&Math.abs(a.motion.radialVelocity)<.001);
+  const target={x:40,y:-50},run=(dt:number)=>{const motion={vx:0,vy:0};let point={x:0,y:-60};for(let time=0;time<3000;time+=dt)point=interpolateLabelOffset(point,target,dt,320,1000,motion);return{point,motion}};
+  const a=run(10),b=run(20);assert.ok(Math.hypot(a.point.x-b.point.x,a.point.y-b.point.y)<1e-7);assert.ok(Math.hypot(a.point.x-target.x,a.point.y-target.y)<.001);assert.ok(Math.abs(a.motion.vx)<.001&&Math.abs(a.motion.vy)<.001);
 });
 
 test("the extra tether allowance stays fixed in screen pixels for wide pills and zoomed nodes",()=>{

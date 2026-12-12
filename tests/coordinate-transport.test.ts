@@ -6,7 +6,23 @@ import {WORKER_PROTOCOL_VERSION,type GraphWorkerResponse} from "../src/worker-pr
 
 test("shared coordinate memory keeps identity until node capacity changes",()=>{const writer=new SharedCoordinateWriter();assert.equal(writer.ensureCapacity(2),true);const first=writer.publish(new Float32Array([1,2,3,4]));assert.equal(writer.ensureCapacity(2),false);const second=writer.publish(new Float32Array([5,6,7,8]));assert.equal(second.buffer,first.buffer);assert.equal(writer.ensureCapacity(3),true);const third=writer.publish(new Float32Array([1,2,3,4,5,6]));assert.notEqual(third.buffer,first.buffer)});
 
-test("shared reader rejects incomplete, stale, and raced publications",()=>{const writer=new SharedCoordinateWriter();writer.ensureCapacity(2);const first=writer.publish(new Float32Array([1,2,3,4])),target=new Float32Array(4);assert.equal(readSharedCoordinates(first,target),true);assert.deepEqual([...target],[1,2,3,4]);const second=writer.publish(new Float32Array([5,6,7,8]));assert.equal(readSharedCoordinates(first,target),false);const version=new Int32Array(second.buffer,16,1);Atomics.add(version,0,1);assert.equal(readSharedCoordinates({...second,publication:second.publication+1},target),false);Atomics.add(version,0,1);const stable=writer.publish(new Float32Array([9,10,11,12]));assert.equal(readSharedCoordinates(stable,target,()=>{writer.publish(new Float32Array([13,14,15,16]))}),false)});
+test("the shared reader accepts recent snapshots and rejects overwritten or raced slots", () => {
+  const writer = new SharedCoordinateWriter();
+  writer.ensureCapacity(2);
+  const target = new Float32Array(4);
+  const first = writer.publish([1,2,3,4]);
+  writer.publish([5,6,7,8]);
+  const third = writer.publishPoints([{x:9,y:10},{x:11,y:12}]);
+  assert.equal(readSharedCoordinates(first,target),true);
+  assert.deepEqual([...target],[1,2,3,4]);
+  assert.equal(readSharedCoordinates({...third,publication:third.publication-1},target),false);
+  writer.publish([13,14,15,16]);
+  assert.equal(readSharedCoordinates(first,target),false);
+  assert.equal(readSharedCoordinates(third,target,() => {
+    writer.publish([17,18,19,20]);
+    writer.publish([21,22,23,24]);
+  }),false);
+});
 
 test("latest-result queue retains one unpublished result",()=>{const queue=new LatestCoordinateResult<number>();queue.push(1);queue.push(2);queue.push(3);assert.equal(queue.size,1);assert.equal(queue.take(),3);assert.equal(queue.size,0)});
 

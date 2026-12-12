@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { roundedRectRayDistance, tetherEndpoints } from "../src/tether-geometry.ts";
+import { labelTetherWidth, maskedTether, roundedRectRayDistance, tetherEndpoints } from "../src/tether-geometry.ts";
 
 const close=(actual:number,expected:number,epsilon=1e-8)=>assert.ok(Math.abs(actual-expected)<=epsilon,`${actual} != ${expected}`);
 
@@ -21,4 +21,31 @@ test("zoomed and displaced tether geometry scales exactly",()=>{
   const base=tetherEndpoints({node:{x:10,y:20},label:{x:96,y:73},nodeRadius:11,pillHalfWidth:30,pillHalfHeight:12,pillRadius:7});
   const zoom=3,scaled=tetherEndpoints({node:{x:30,y:60},label:{x:288,y:219},nodeRadius:33,pillHalfWidth:90,pillHalfHeight:36,pillRadius:21});
   close(scaled.start.x,base.start.x*zoom);close(scaled.start.y,base.start.y*zoom);close(scaled.end.x,base.end.x*zoom);close(scaled.end.y,base.end.y*zoom);
+});
+
+test("wide tethers meet a rounded corner without covering any translucent pill interior", () => {
+  const pill={x:54,y:21};
+  const geometry={node:{x:0,y:0},label:pill,nodeRadius:19,pillHalfWidth:30,pillHalfHeight:12,pillRadius:8};
+  const border=.35;
+  for(const width of [8,14.5]){
+    const fragments=maskedTether(geometry,width,4,border);
+    assert.ok(fragments.length>0);
+    let closest=Infinity;
+    for(const fragment of fragments){
+      for(let i=0;i<fragment.length;i++) {
+        const a=fragment[i]!,b=fragment[(i+1)%fragment.length]!;
+        for(let t=0;t<=1;t+=.025){
+          const x=Math.max(0,Math.abs(a.x+(b.x-a.x)*t-pill.x)-22);
+          const y=Math.max(0,Math.abs(a.y+(b.y-a.y)*t-pill.y)-4);
+          const gap=Math.hypot(x,y)-8-border;
+          assert.ok(gap>=-1e-7,`leaked ${gap} px inside the label`);
+          closest=Math.min(closest,gap);
+        }
+      }
+    }
+    assert.ok(closest<.08,`left a ${closest} px gap at the corner`);
+  }
+  assert.equal(labelTetherWidth(.5),8);
+  assert.equal(labelTetherWidth(1.1),8);
+  assert.ok(Math.abs(labelTetherWidth(2)-16/1.1)<1e-10);
 });

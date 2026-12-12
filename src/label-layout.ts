@@ -1,7 +1,8 @@
+import { MAX_HORIZONTAL_STRETCH } from "./defaults.ts";
 import {roundedRectRayDistance} from "./tether-geometry.ts";
 
 export interface LabelOffset { x:number; y:number }
-export interface LabelMotion { angularVelocity:number;radialVelocity:number }
+export interface LabelMotion { vx:number;vy:number }
 export interface LabelEnvelope { x:number;y:number;rx:number;ry:number }
 export interface LabelAdjustment { offset:LabelOffset; since:number }
 export interface LabelPill { width:number; height:number; radius:number }
@@ -29,7 +30,7 @@ export function labelShadowStyle(intensity:number) {
   // Keep a denser area next to each glyph as the outer shadow spreads.
   const stroke=extra>0?{color,alpha:.74*extra,width:2*extra,join:"round" as const}:undefined;
   return {
-    dropShadow:{color,alpha:1-Math.pow(.1,intensity),blur:3*Math.min(1,intensity)+1.5*extra,distance:1.5},
+    dropShadow:{color,alpha:1-Math.pow(.1,intensity),blur:3*Math.min(1,intensity)+1.5*extra,distance:1.5,angle:Math.PI/6},
     stroke,
   };
 }
@@ -56,7 +57,7 @@ export function chooseLabelDirection<T extends LabelOffset>(prior:T,candidates:r
 }
 
 export function graphLabelEnvelope<T extends {x:number;y:number;radius:number;visible?:boolean}>(nodes:Iterable<T>,nodeSize:number,scale:number,offset:LabelOffset,aspect=1,measure=(node:T)=>node.radius*nodeSize):LabelEnvelope {
-  const stretch=Math.sqrt(Math.max(1,Math.min(16/9,aspect)));let radius=1;
+  const stretch=Math.sqrt(Math.max(1,Math.min(MAX_HORIZONTAL_STRETCH,aspect)));let radius=1;
   for(const node of nodes)if(node.visible!==false&&Number.isFinite(node.x)&&Number.isFinite(node.y))radius=Math.max(radius,Math.hypot(node.x/stretch,node.y*stretch)+Math.max(0,measure(node))*stretch);
   return{x:offset.x,y:offset.y,rx:Math.max(1,radius*stretch*scale),ry:Math.max(1,radius/stretch*scale)};
 }
@@ -98,15 +99,18 @@ export function resizeLabelOffset(offset:LabelOffset,previous:LabelPill,next:Lab
 }
 
 export function interpolateLabelOffset(current:LabelOffset,target:LabelOffset,deltaMS:number,timeConstant=180,maxPixelsPerSecond=420,motion?:LabelMotion):LabelOffset {
-  const dt=Math.max(0,deltaMS)/1000,blend=1-Math.exp(-Math.max(0,deltaMS)/Math.max(1,timeConstant)),from=normalized(current),to=normalized(target),fromAngle=Math.atan2(from.y,from.x),toAngle=fromAngle+Math.atan2(Math.sin(Math.atan2(to.y,to.x)-fromAngle),Math.cos(Math.atan2(to.y,to.x)-fromAngle)),fromRadius=Math.hypot(current.x,current.y),toRadius=Math.hypot(target.x,target.y);
-  let angle=fromAngle+(toAngle-fromAngle)*blend,radius=fromRadius+(toRadius-fromRadius)*blend;
+  const dt=Math.max(0,deltaMS)/1000,omega=2000/Math.max(1,timeConstant);
+  const decay=Math.exp(-omega*dt),dx=current.x-target.x,dy=current.y-target.y;
+  const slopeX=(motion?.vx??0)+omega*dx,slopeY=(motion?.vy??0)+omega*dy;
+  const stepX=target.x+(dx+slopeX*dt)*decay-current.x;
+  const stepY=target.y+(dy+slopeY*dt)*decay-current.y;
+  const distance=Math.hypot(stepX,stepY);
+  const ratio=distance>0?Math.min(1,Math.max(0,maxPixelsPerSecond)*dt/distance):1;
   if(motion){
-    // Preserve velocity across target changes with an analytic critically damped spring.
-    const omega=2000/Math.max(1,timeConstant),decay=Math.exp(-omega*dt),angleDelta=fromAngle-toAngle,radialDelta=fromRadius-toRadius,angleStep=(motion.angularVelocity+omega*angleDelta)*dt,radialStep=(motion.radialVelocity+omega*radialDelta)*dt;
-    angle=toAngle+(angleDelta+angleStep)*decay;radius=Math.max(0,toRadius+(radialDelta+radialStep)*decay);
-    motion.angularVelocity=(motion.angularVelocity-omega*angleStep)*decay;motion.radialVelocity=(motion.radialVelocity-omega*radialStep)*decay;
+    motion.vx=(slopeX-omega*(dx+slopeX*dt))*decay*ratio;
+    motion.vy=(slopeY-omega*(dy+slopeY*dt))*decay*ratio;
   }
-  const proposed={x:Math.cos(angle)*radius,y:Math.sin(angle)*radius},distance=Math.hypot(proposed.x-current.x,proposed.y-current.y),limit=Math.max(0,maxPixelsPerSecond)*dt;if(distance<=limit||distance<=.0001)return proposed;const ratio=limit/distance;if(motion){motion.angularVelocity*=ratio;motion.radialVelocity*=ratio}return{x:current.x+(proposed.x-current.x)*ratio,y:current.y+(proposed.y-current.y)*ratio};
+  return {x:current.x+stepX*ratio,y:current.y+stepY*ratio};
 }
 
 export function interpolateLabelReveal(current:number,target:number,deltaMS:number,timeConstant=150):number {const clampedTarget=Math.max(0,Math.min(1,target)),blend=1-Math.exp(-Math.max(0,deltaMS)/Math.max(1,timeConstant)),next=current+(clampedTarget-current)*blend;return Math.abs(next-clampedTarget)<.002?clampedTarget:next}

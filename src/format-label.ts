@@ -2,25 +2,31 @@ export const GRAPH_LABEL_FONT = { fontFamily: "Arial", fontSize: 14, fontWeight:
 
 export interface DisplayLabel { text:string; width:number }
 
-const graphemes = new Intl.Segmenter(undefined,{granularity:"grapheme"});
+const identifierToken=/(?<![\p{L}\p{N}])(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-z0-9]{16,})(?![\p{L}\p{N}])/giu;
 
-export function fitGraphLabel(title:string,measure:(text:string)=>number,maxWidth=224):DisplayLabel {
-  const width=measure(title);
-  if(width<=maxWidth)return{text:title,width};
+function isIdentifier(token:string):boolean {
+  if(token.includes("-"))return true; // The token pattern only admits canonical UUIDs here.
+  if(/^\d+$/u.test(token))return true;
+  if(/^[a-f\d]+$/iu.test(token)&&/\d/u.test(token))return true;
+  const digitRuns=token.match(/\d+/gu)??[];
+  return digitRuns.length>=3&&/[a-z]/iu.test(token);
+}
+
+function fitIdentifier(token:string,measure:(text:string)=>number,maxWidth:number):string {
+  if(!isIdentifier(token)||measure(token)<=maxWidth)return token;
   const ellipsis="…";
-  if(measure(ellipsis)>maxWidth)return{text:"",width:0};
-  const starts=Array.from(graphemes.segment(title),part=>part.index);
-  let low=0,high=starts.length-1;
+  let low=0,high=token.length-1;
   while(low<high){
     const middle=Math.ceil((low+high)/2);
-    if(measure(title.slice(0,starts[middle]).trimEnd()+ellipsis)<=maxWidth)low=middle;
+    if(measure(token.slice(0,middle)+ellipsis)<=maxWidth)low=middle;
     else high=middle-1;
   }
-  const boundary=starts[low];
-  const retained=title.slice(0,boundary),prefix=retained.trimEnd();
-  const wholeWord=retained===prefix&&!/\s/u.test(title[boundary??0]??"")?prefix.replace(/\s+\S+$/u,""):prefix;
-  const text=(wholeWord!==prefix&&measure(prefix)-measure(wholeWord)<=36?wholeWord:prefix)+ellipsis;
-  return{text,width:measure(text)};
+  return token.slice(0,low)+ellipsis;
+}
+
+export function fitGraphLabel(title:string,measure:(text:string)=>number,maxWidth=224):DisplayLabel {
+  const text=title.replace(identifierToken,token=>fitIdentifier(token,measure,maxWidth));
+  return {text,width:measure(text)};
 }
 
 export function formatGraphLabel(

@@ -23,8 +23,3 @@ export function quantizeNumericValue(value:number,spec:NumericControlSpec):numbe
 export function formatNumericValue(value:number):string {
   return String(value);
 }
-
-export function textFadeMaximum(maximumBaseRadius:number,nodeSize:number):number {
-  const derived=Math.ceil(4*Math.max(0,maximumBaseRadius)*Math.max(0,nodeSize));
-  return Math.min(4096,Math.max(80,derived));
-}
