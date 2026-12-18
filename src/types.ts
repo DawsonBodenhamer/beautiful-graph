@@ -8,7 +8,7 @@ export interface PanelState { visible:boolean; collapsed:boolean; pinned?:boolea
 export interface GraphGroup { id:string; root:string; color:string; icon:string; visible:boolean; origin:"auto"|"manual"; order:number; stale?:boolean }
 export interface FallbackGroupStyle { visible:boolean; color:string; icon:string; colorMode:"palette"|"custom" }
 export interface RootIndexStyle { enabled:boolean; color:string; icon:string; includeLinked:boolean }
-export interface GroupsPreset { groups:GraphGroup[]; other:FallbackGroupStyle; rootIndex:RootIndexStyle; paletteId:string; lensOpacity:number; lensRadius:number }
+export interface GroupsPreset { automaticGroups?:boolean; excludedRoots?:string[]; groups:GraphGroup[]; other:FallbackGroupStyle; rootIndex:RootIndexStyle; paletteId:string; lensOpacity:number; lensRadius:number }
 export interface BeautifulGraphSettings {
   replaceUnderscores: boolean;
   capitalizeDirectories: boolean;
@@ -18,6 +18,8 @@ export interface BeautifulGraphSettings {
   ambience:GraphAmbience;
   categoryVisibility: Record<string, boolean>;
   groups: GraphGroup[];
+  automaticGroups?: boolean;
+  excludedRoots?: string[];
   other:FallbackGroupStyle;
   rootIndex:RootIndexStyle;
   /** Runtime migration alias; kept synchronized with other.visible. */
@@ -42,4 +44,5 @@ export interface GraphNode extends GraphPoint {
 }
 export type GraphRelationship="parent"|"sibling"|"cross";
 export interface GraphEdge { source:string; target:string; forward:boolean; reverse:boolean; relationship:GraphRelationship }
-export interface GraphModel { nodes: GraphNode[]; edges: GraphEdge[] }
+export interface GraphDisplay { fileTypes:string[]; sizeUnit?:"multiplier"|"calibrated" }
+export interface GraphModel { nodes: GraphNode[]; edges: GraphEdge[]; inventory?:Map<string,string> }

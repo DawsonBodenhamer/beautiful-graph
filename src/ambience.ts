@@ -25,7 +25,7 @@ export function migrateAmbience(value:Partial<GraphAmbience>|undefined):GraphAmb
 }
 
 export function normalizeAmbience(value:Partial<GraphAmbience>|undefined):GraphAmbience{return{
-  colorReference:originalReference(value?.colorReference),
+  colorReference:originalReference(value?.colorReference??DEFAULT_AMBIENCE.colorReference),
   vignette:clamp(finite(value?.vignette,DEFAULT_AMBIENCE.vignette),0,1),
   brightness:clamp(finite(value?.brightness,DEFAULT_AMBIENCE.brightness),0,MAX_AMBIENCE_BRIGHTNESS),
   hue:clamp(finite(value?.hue,DEFAULT_AMBIENCE.hue),-180,180),

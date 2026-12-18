@@ -157,13 +157,14 @@ test("active folder or group visibility uses the same continuous sizing as searc
   const leaf=node("leaf",0,0,4);
   view.model.nodes=[leaf,...Array.from({length:2196},(_,i)=>node(String(i),0,0,i%20===0?32:6))];
   view.applyScopeFlags();
-  assert.equal(view.nodeWorldRadius(leaf),4);
+  const overview=view.nodeWorldRadius(leaf);
+  assert.ok(overview>4&&overview<6);
   view.nodeDisplayAllowed=(candidate:{id:string})=>candidate===leaf||Number(candidate.id)<92;
   view.refreshScopeVisibility();
   assert.ok(view.nodeWorldRadius(leaf)>11.99);
   view.nodeDisplayAllowed=()=>true;
   view.refreshScopeVisibility();
-  assert.equal(view.nodeWorldRadius(leaf),4);
+  assert.equal(view.nodeWorldRadius(leaf),overview);
 });
 
 test("the K regression keeps overview labels and camera with a small physical adjustment", () => {
@@ -309,7 +310,7 @@ test("a sharp reduction eases survivor radii and keeps departing nodes at their 
   assert.equal(survivor.renderedRadius,60);
 });
 
-test("group and root indexes retain their promotion without the search multiplier",()=>{
+test("group and root indexes match the largest ordinary search result",()=>{
   const {view}=graphViewHarness();
   const hub={...node("hub.md",0,0,40),alwaysLabel:false};
   const ordinary={...node("other.md",120,0,12),alwaysLabel:false};
@@ -322,7 +323,7 @@ test("group and root indexes retain their promotion without the search multiplie
   view.refreshNodeSizing();
   for(const size of [.5,3.8,10]){
     view.plugin.settings.display.nodeSize=size;
-    assert.ok(Math.abs(view.nodeWorldRadius(group)/(hub.radius*size)-1.10)<1e-12);
+    assert.equal(view.nodeWorldRadius(group),view.nodeWorldRadius(hub));
     assert.equal(view.nodeWorldRadius(root),view.nodeWorldRadius(group));
     assert.equal(view.nodeWorldRadius(hub),40*size,"the largest match reaches the natural overview size");
   }
@@ -427,7 +428,7 @@ test("sparse search raises smaller radii while keeping the same hub peak across 
       const linked=view.nodeWorldRadius(others[0]);
       const isolated=view.nodeWorldRadius(others[99]);
       assert.ok(Math.abs(peak-36*size*view.logicalNodeScale)<1e-9);
-      assert.equal(view.nodeWorldRadius(group),39.6*size*view.logicalNodeScale);
+      assert.equal(view.nodeWorldRadius(group),view.nodeWorldRadius(hub));
       assert.ok(isolated>peak*.48&&isolated<linked);
       assert.ok(linked>peak*.55&&linked<peak*.7);
       assert.equal(view.collisionNodeRadius(others[0]),linked);

@@ -18,15 +18,15 @@ const settings={
 test("derived hierarchy is global and idempotent",()=>{
   const nodes=[node("index.md",4),node("wiki/index.md",6),node("wiki/a.md",20),node("raw/a.md",8)];
   applyDerivedNodePresentation(nodes,edges,settings);
-  assert.equal(nodes[0]!.radius,22);
-  assert.equal(nodes[1]!.radius,22);
+  assert.equal(nodes[0]!.radius,20);
+  assert.equal(nodes[1]!.radius,20);
   assert.equal(nodes[2]!.radius,20);
   assert.equal(nodes[0]!.alwaysLabel,true);
   assert.equal(nodes[1]!.alwaysLabel,true);
   nodes[0]!.radius=999;nodes[1]!.radius=999;
   applyDerivedNodePresentation(nodes,edges,settings);
-  assert.equal(nodes[0]!.radius,22);
-  assert.equal(nodes[1]!.radius,22);
+  assert.equal(nodes[0]!.radius,20);
+  assert.equal(nodes[1]!.radius,20);
   assert.equal(nodes[2]!.baseRadius,20);
 });
 
@@ -45,4 +45,10 @@ test("active node set comparison ignores order and detects membership changes",(
   const a=node("a.md",4),b=node("b.md",4),hidden=node("c.md",4);hidden.visible=false;
   assert.equal(sameNodeIds(activeNodeIds([a,b,hidden]),new Set(["b.md","a.md"])),true);
   assert.equal(sameNodeIds(activeNodeIds([a,b]),new Set(["a.md"])),false);
+});
+
+test("neither an outsize group index nor an outsize root defines the regular peak",()=>{
+  const nodes=[node("index.md",36),node("wiki/index.md",30),node("wiki/a.md",7),node("wiki/b.md",9)];
+  applyDerivedNodePresentation(nodes,[],settings);
+  assert.deepEqual(nodes.map(n=>n.radius),[9,9,7,9]);
 });

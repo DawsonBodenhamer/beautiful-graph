@@ -45,7 +45,7 @@ test("oval centering agrees across engines and circle behavior is unchanged",asy
 test("old and malformed oval settings default safely and compatible presets persist",()=>{
   const settings={forces:{...DEFAULT_FORCES,aspect:NaN},forcePresets:{wide:{...DEFAULT_FORCES,aspect:2},old:{center:.2,repel:4,link:.3,distance:120}},storedNodeCount:4} as unknown as BeautifulGraphSettings;
   migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES);
-  assert.equal(settings.forces.aspect,1.7);assert.equal(settings.forcePresets.wide!.aspect,2);assert.equal(settings.forcePresets.old!.aspect,1.7);assert.equal(settings.storedNodeCount,4);
+  assert.equal(settings.forces.aspect,1);assert.equal(settings.forcePresets.wide!.aspect,2);assert.equal(settings.forcePresets.old!.aspect,1);assert.equal(settings.storedNodeCount,4);
   assert.equal(toSimulationForces({...DEFAULT_FORCES,aspect:-5}).aspect,1);
 });
 
@@ -57,7 +57,7 @@ test("twenty incoming child links outweigh fifty sibling links without changing 
   const files=paths.map(path=>({path,basename:path.split("/").at(-1)!.slice(0,-3),parent:{path:path.slice(0,path.lastIndexOf("/")),name:"folder"}})),app={vault:{getMarkdownFiles:()=>files},metadataCache:{resolvedLinks:links,getFileCache:()=>({})}} as unknown as App;
   const settings={replaceUnderscores:true,capitalizeDirectories:true,groups:[{id:"parent",root:"wiki/parent",color:"#ffffff",icon:"",visible:true,origin:"manual",order:0}],other:{visible:true,color:"#ffffff",icon:""},rootIndex:{enabled:false,includeLinked:false},display:{showOrphans:true}} as unknown as BeautifulGraphSettings;
   const model=buildGraphModel(app,settings),p=model.nodes.find(node=>node.id===parent)!,s=model.nodes.find(node=>node.id===sibling)!;
-  assert.equal(p.degree,20);assert.equal(s.degree,51);assert.ok(p.baseRadius>s.baseRadius);assert.ok(p.radius>p.baseRadius);assert.equal(s.radius,s.baseRadius);
+  assert.equal(p.degree,20);assert.equal(s.degree,51);assert.ok(p.baseRadius>s.baseRadius);assert.equal(p.radius,Math.max(...model.nodes.filter(n=>!n.alwaysLabel).map(n=>n.baseRadius)));assert.equal(s.radius,s.baseRadius);
 });
 
 test("direction fast path matches the exhaustive pressure search and its hysteresis",()=>{

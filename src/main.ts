@@ -30,6 +30,7 @@ export default class BeautifulGraphPlugin extends Plugin {
     await this.initializeDiagnostics();
     const old=await this.loadData() as Partial<BeautifulGraphData>&{settings?:Partial<BeautifulGraphSettings>};
     this.settings={...structuredClone(DEFAULTS),...old?.settings,forces:{...DEFAULTS.forces,...old?.settings?.forces},display:normalizeDisplay(old?.settings?.display),ambience:migrateAmbience(old?.settings?.ambience),panels:loadPanelStates(old?.settings?.panels)};
+    this.settings.automaticGroups=old?.settings?.automaticGroups??(!old?.settings?.groups||old.settings.groups.some(g=>g.origin==="auto"));
     this.settings.persistentMotion = old?.settings?.persistentMotion !== false;
     const savedLabels = old?.settings?.pinnedLabelPaths;
     this.settings.pinnedLabelPaths = Array.isArray(savedLabels)
@@ -46,7 +47,6 @@ export default class BeautifulGraphPlugin extends Plugin {
     if(this.settings.groupPalette==="Beautiful Balanced")this.settings.groupPalette="Beautiful Default";
     this.settings.groups=(this.settings.groups??[]).map((g,i)=>({id:g.id??`${g.origin??"manual"}:${g.root}`,root:g.root,color:g.color??GROUP_PALETTE[i%GROUP_PALETTE.length]!,icon:g.icon||defaultGroupIcon(g.root),visible:g.visible!==false,origin:g.origin??"manual",order:i}));
     if(this.settings.other.colorMode==="palette")this.settings.other.color=paletteFallbackColor(this.settings.groups,this.settings.groupPalette);
-    if((old?.version??0)<7&&this.settings.groupPalette==="Beautiful Default"){const colors:Record<string,string>={dev:"#20B2CF",outputs:"#1FDB2C",raw:"#4E606E",wiki:"#D37203"};for(const group of this.settings.groups)group.color=colors[group.root.toLowerCase()]??group.color}
     const v2Migration=migrateV2Settings(this.settings,old?.version??0,DEFAULT_FORCES);
     this.settingsHistory.setLimit(this.settings.historyLimit);
     const positions=loadV2Positions(old?.version??0,old?.layoutRevision,old?.positions);this.data={version:V2_DATA_VERSION,layoutRevision:Object.keys(positions).length?CURRENT_LAYOUT_REVISION:0,settings:this.settings,positions};

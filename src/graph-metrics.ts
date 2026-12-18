@@ -44,3 +44,29 @@ export function graphRasterResolution(devicePixelRatio: number, viewport?: Pick<
   const budget = area ? Math.max(1,Math.floor(Math.sqrt(5500000/area)*8)/8) : ratio;
   return { canvas: Math.min(2.5,budget,ratio), text: Math.min(4, ratio * 2) };
 }
+
+// Derive the budget from the fitted pane and the population, never from the
+// current zoom. Recompute on scope, topology and pane changes, not on ticks.
+export function overviewSizing(nodes:readonly {visible:boolean;radius:number;hub:boolean;icon:string;alwaysLabel?:boolean}[],viewport:CameraViewport){
+  let count=0,hubs=0,area=0;
+  for(const node of nodes){
+    if(!node.visible||node.alwaysLabel)continue;
+    count++;
+    if(node.hub)hubs++;
+    area+=node.radius**2*(node.icon?1.15:1);
+  }
+  const pane=viewportCenter(viewport);
+  const density=count*1408000/Math.max(1,pane.width*pane.height);
+  const crowded=Math.min(1,Math.max(0,(count-100)/500));
+  const mass=Math.sqrt(area/Math.max(1,count));
+  const hubShare=hubs/Math.max(1,count);
+  const compression=crowded*Math.min(.58,Math.max(0,(mass-11)/38+hubShare*.36));
+  const lift=crowded*Math.min(1,Math.max(0,(density-2400)/6000))*(1-hubShare);
+  return {scale:1-compression,lift};
+}
+
+export function overviewRadius(radius:number,profile:ReturnType<typeof overviewSizing>,size:number):number {
+  const scaled=radius*profile.scale;
+  // A soft floor retains ordering among low-degree nodes without growing hubs.
+  return scaled+profile.lift*Math.max(0,8*size-scaled)*.62;
+}

@@ -1,23 +1,27 @@
+import { OverviewGlow } from "./overview-glow";
+import { OverviewLinks } from "./overview-links";
+import { MIN_GRAPH_SCALE } from "./camera";
 import { ItemView, Menu, Notice, Scope, setIcon, setTooltip, TFile, TFolder, WorkspaceLeaf } from "obsidian";
 import "pixi.js/unsafe-eval";
 import { containsSelectionPoint, markdownPaths, marqueeCorners, type SelectionPoint } from "./graph-selection";
 import { Application, BlurFilter, CanvasSource, Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture } from "pixi.js";
+import { extension, scopeTypes } from "./file-types";
 import { buildGraphModel } from "./graph-model";
 import { createPhysicsWorker, type PhysicsWorker } from "./physics-worker";
 import { AUTOMATIC_WAKE_ALPHA, STARTUP_COOLING_TICKS, TOPOLOGY_COOLING_TICKS, TOPOLOGY_WARMUP_TICKS, WORKER_PROTOCOL_VERSION, type WorkerCoordinateMessage } from "./worker-protocol";
 import {LatestCoordinateResult,readSharedCoordinates} from "./coordinate-transport";
 import type BeautifulGraphPlugin from "./main";
 import type { BeautifulGraphSettings, GraphForces, GraphModel, GraphNode, GraphPoint } from "./types";
-import { DEFAULT_AMBIENCE, DEFAULT_DISPLAY, DEFAULT_DRIFT_FORCE, DEFAULT_FORCES, MAX_DRIFT_FORCE, MAX_HORIZONTAL_STRETCH, MAX_LABEL_THRESHOLD, LABEL_DISPLAY_CONTROLS, LABEL_DISPLAY_KEYS, normalizeDisplay, normalizeLabelSetting, type LabelDisplayKey } from "./defaults";
+import { NODE_RADIUS_UNIT, DEFAULT_AMBIENCE, DEFAULT_DISPLAY, DEFAULT_DRIFT_FORCE, DEFAULT_FORCES, MAX_DRIFT_FORCE, MAX_HORIZONTAL_STRETCH, MAX_LABEL_THRESHOLD, LABEL_DISPLAY_CONTROLS, LABEL_DISPLAY_KEYS, normalizeDisplay, normalizeLabelSetting, type LabelDisplayKey } from "./defaults";
 import { folderDisplayName, isPathInFolder, isPathInFolderScope } from "./folder-lens";
 import { fitGraphLabel, formatTooltipPath, GRAPH_LABEL_FONT, type DisplayLabel } from "./format-label";
 import { advanceBubbleProgress, bubbleEase, bubbleRadiusEase, LensFieldCache, traceLensField, type LensMemberPoint } from "./lens-contour";
 import { panelAnchor, PANEL_MARGIN, resolvePanelPosition } from "./panel-layout";
-import { DEFAULT_ROOT_ICON, analyzeAutoGroups, applyPaletteColors, defaultGroupIcon, displayDirectory, effectiveGroup, GROUP_PALETTES, nodeAllowed, normalizeIcon, paletteFallbackColor, paletteGroupColor } from "./groups";
-import { activeNodeIds, applyDerivedNodePresentation, GROUP_INDEX_SIZE_MULTIPLIER, sameNodeIds } from "./node-presentation";
+import { DEFAULT_ROOT_ICON, inventoryGroups, groupLookup, applyPaletteColors, defaultGroupIcon, displayDirectory, GROUP_PALETTES, normalizeIcon, paletteFallbackColor, paletteGroupColor } from "./groups";
+import { activeNodeIds, applyDerivedNodePresentation, sameNodeIds } from "./node-presentation";
 import { resolveLegacyPanelGeometry } from "./settings-migration";
 import { cameraScreenDelta, cameraTransitionProgress, medianCameraTarget, panGlide, RECENTER_DURATION_MS, captureResponsiveCamera, fitOverviewCamera, radiusAwareBounds, restoreResponsiveCamera, stepCamera, viewportCenter, type CameraTransform, type CameraViewport, type GraphBounds } from "./camera";
-import { graphRasterResolution, nodeConnectionSize, responsiveLogicalScale, searchNodeSizeMultiplier, sparseSearchRadiusLift, worldNodeRadius, type ResultRadiusRange } from "./graph-metrics";
+import { overviewSizing, overviewRadius, graphRasterResolution, nodeConnectionSize, responsiveLogicalScale, searchNodeSizeMultiplier, sparseSearchRadiusLift, worldNodeRadius, type ResultRadiusRange } from "./graph-metrics";
 import { measureNodeConnections } from "./graph-relationships";
 import { searchArrival, searchFamilyCenters } from "./search-return";
 import { searchDensity, searchForceProfile } from "./search-layout";
@@ -47,11 +51,25 @@ const MAX_IDLE_LABEL_CREATIONS_PER_FRAME=12;
 const RETURNING_LINK_FADE_MS=500;
 const GRAPH_EDITOR="[data-graph-editor]:not([readonly])";
 const GRAPH_CONTROLS=".beautiful-graph-panel, .beautiful-gui-dock, .beautiful-graph-toolbar, .beautiful-graph-breadcrumb";
-type NodeView = { node: GraphNode; surface: Sprite; glow: Sprite; glowCore?: Sprite; glowPhase?: number; glowTwinkles?: boolean; icon?:Sprite; label?: Text; labelBg?: Graphics; leader?:Graphics; tetherShape?:number[]; labelMetrics?:LabelPill; labelReveal?:number; labelRevealTarget?:number; labelCandidate?:boolean; labelThresholdPass?:boolean; labelThresholdValue?:number; labelRequestedOpacity?:number; labelPlaced?:boolean; labelPlacementPending?:{admitted:boolean;since:number}; labelDirectionAdjustment?:LabelAdjustment; labelOffsetAdjustment?:LabelAdjustment; renderedRadius?:number };
+type NodeView = {
+  surfaceSize?:number;
+  surfaceColor?:string;
+  haloSize?:number;
+  coreSize?:number;
+  linkAlpha?:number;
+  linkContext?:boolean;
+  linkRoot?:boolean;
+  glowStyle?:GlowStyle; node: GraphNode; surface: Sprite; glow: Sprite; glowCore?: Sprite; glowPhase?: number; glowTwinkles?: boolean; icon?:Sprite; label?: Text; labelBg?: Graphics; leader?:Graphics; tetherShape?:number[]; labelMetrics?:LabelPill; labelReveal?:number; labelRevealTarget?:number; labelCandidate?:boolean; labelThresholdPass?:boolean; labelThresholdValue?:number; labelRequestedOpacity?:number; labelPlaced?:boolean; labelPlacementPending?:{admitted:boolean;since:number}; labelDirectionAdjustment?:LabelAdjustment; labelOffsetAdjustment?:LabelAdjustment; renderedRadius?:number };
 type SearchBodyRead = "cached" | "unavailable" | "superseded";
 type NumericControlHandle={readout:HTMLInputElement;setValue:(value:number)=>number};
 type ViewNumericControlSpec={label:string;value:number;resetValue:number;min:number;max:number|(()=>number);step:number;onChange:(value:number,final:boolean)=>void};
-type EdgeView={source:string;target:string;line:Sprite;focus:Sprite;arrow:Graphics};
+type GlowStyle={
+  level:number;ratio:number;selected:boolean;context:boolean;
+  amount:number;noise:number;coreAlpha:number;
+  color:string;tint:number;
+  paintedRadius?:number;reach?:number;frameIndex?:number;diameter?:number;
+};
+type EdgeView={edge:GraphModel["edges"][number];source:NodeView;target:NodeView;line:Sprite;focus:Sprite;arrow:Graphics};
 type SearchRole = "match" | "context" | "hidden";
 type StartupPhase="waiting"|"building"|"prepared"|"settling"|"complete"|"degraded"|"cancelled";
 type StartupMetrics={
@@ -106,8 +124,14 @@ export class BeautifulGraphView extends ItemView {
   private focusGlowLayer = new Container();
   private focusLeaderLayer = new Container();
   private focusNodeLayer = new Container();
+  private focusMembers = new Set<string>();
+  private nextLayerOrder = 0;
   private focusLabelLayer = new Container();
   private links = new Container();
+  private overviewLinks?:OverviewLinks;
+  private overviewGlow?:OverviewGlow;
+  private batchingGlow=false;
+  private plainOverview=false;
   private glowLayer = new Container();
   private leaderLayer = new Container();
   private nodeLayer = new Container();
@@ -225,6 +249,13 @@ export class BeautifulGraphView extends ItemView {
   private searchMatches = new Set<string>();
   private resultDensity = 0;
   private visibleRadiusRange?: ResultRadiusRange;
+  private ordinaryPeak=0;
+  private overviewSize?: ReturnType<typeof overviewSizing>;
+
+  private get radiusMultiplier():number {
+    const display=this.plugin.settings.display;
+    return display.nodeSize*(display.sizeUnit==="calibrated"?NODE_RADIUS_UNIT:1);
+  }
   private renderedDelta=16.67;
   private projectedMotion=0;
   private iconCreationsRemaining=0;
@@ -336,8 +367,20 @@ export class BeautifulGraphView extends ItemView {
     this.bindGraphFocus();
     canvasHost.appendChild(this.pixi.canvas);this.syncRendererViewport();
     this.createGlowTextures();
+    // Only surfaces process Pixi input. Avoid traversing thousands of decorative children.
+    for(const layer of [this.territoryLayer,this.links,this.glowLayer,this.leaderLayer,this.labelLayer,this.focusLinks,this.focusGlowLayer,this.focusLeaderLayer,this.focusLabelLayer])layer.eventMode="none";
+    // Separate live batches so glow motion and label visibility do not invalidate
+    // every sprite buffer. Keep the scene blur around the entire unfocused world.
+    for(const layer of [this.links,this.glowLayer,this.nodeLayer,this.focusWorld])layer.enableRenderGroup();
+    if("gl" in this.pixi.renderer&&typeof this.pixi.renderer.gl.drawElementsInstanced==="function"){
+      this.overviewLinks=new OverviewLinks();
+    }
     this.world.addChild(this.territoryLayer,this.links,this.glowLayer,this.nodeLayer,this.leaderLayer,this.labelLayer);
     this.focusWorld.addChild(this.focusLinks,this.focusGlowLayer,this.focusNodeLayer,this.focusLeaderLayer,this.focusLabelLayer);
+    if(this.overviewLinks){
+      this.world.addChildAt(this.overviewLinks.layer,this.world.getChildIndex(this.links));
+      this.focusWorld.addChildAt(this.overviewLinks.focused,0);
+    }
     this.scene.addChild(this.world);this.pixi.stage.addChild(this.scene,this.focusWorld);
     this.folderScope="";
     this.createToolbar();
@@ -350,11 +393,36 @@ export class BeautifulGraphView extends ItemView {
     this.bindOwningWindow(this.contentEl.ownerDocument.defaultView ?? window);
     this.disposeWindowMigration = this.contentEl.onWindowMigrated(next => this.bindOwningWindow(next));
     this.changed();
-    const cache=this.app.metadataCache as typeof this.app.metadataCache&{initialized?:boolean;isCacheClean?:()=>boolean},markdownPaths=this.app.vault.getMarkdownFiles().map(file=>file.path),metadataReady=metadataGraphReady(markdownPaths,cache.resolvedLinks,cache.unresolvedLinks,{initialized:cache.initialized,clean:cache.isCacheClean?.()});
-    this.cancelStartupAdmission=admitStartup(this.app.workspace.layoutReady,ready=>this.app.workspace.onLayoutReady(ready),metadataReady,ready=>{this.registerEvent(this.app.metadataCache.on("resolved",ready))},()=>{if(!this.closed&&this.startupPhase==="waiting")void this.beginStartup()});
+    this.cancelStartupAdmission=admitStartup(this.app.workspace.layoutReady,ready=>this.app.workspace.onLayoutReady(ready),true,()=>{},()=>this.waitForGraphMetadata());
   }
 
-  async onClose(): Promise<void> { this.closed=true;this.startupCurtain?.remove();this.startupCurtain=undefined;this.cancelStartupAdmission?.();this.setStartupPhase("cancelled");this.workerGeneration++;this.searchGeneration++;this.plugin.unregisterGraph(this);this.disposeWindowMigration?.();this.disposeWindowListeners?.();this.cancelNavigation?.();this.ambientDust?.dispose();this.ambientDust=undefined;if(this.renderFrame)this.graphWindow().cancelAnimationFrame(this.renderFrame);if(this.nodeScaleFrame)window.cancelAnimationFrame(this.nodeScaleFrame);if(this.labelCreationFrame)window.cancelAnimationFrame(this.labelCreationFrame);if(this.modelRefreshTimer)window.clearTimeout(this.modelRefreshTimer);if(this.searchTimer)window.clearTimeout(this.searchTimer);if(this.searchResizeTimer!==undefined)window.clearTimeout(this.searchResizeTimer);this.searchResizeTimer=undefined;for(const timer of this.folderTapTimers.values())window.clearTimeout(timer);this.cancelHoverIntent();this.worker?.postMessage({type:"dispose",version:WORKER_PROTOCOL_VERSION});this.worker?.terminate(); this.pixi?.destroy(true);for(const texture of this.nodeTextures.values())texture.destroy(true);this.nodeTextures.clear();for(const texture of this.iconTextures.values())texture.destroy(true);this.iconTextures.clear();for(const band of this.glowFrames)for(const frame of band)frame.destroy();this.glowCoreTextures?.forEach(texture => texture.destroy(true));this.glowAtlas?.destroy(true); }
+  private metadataWaitStarted?:number;
+
+  private metadataAvailable():boolean {
+    const cache=this.app.metadataCache as typeof this.app.metadataCache&{initialized?:boolean;isCacheClean?:()=>boolean};
+    const clean=cache.isCacheClean?.();
+    const ready=cache.initialized!==false&&clean!==false&&metadataGraphReady(
+      this.app.vault.getMarkdownFiles().map(file=>file.path),cache.resolvedLinks,cache.unresolvedLinks
+    );
+    if(ready){this.metadataWaitStarted=undefined;return true}
+    this.metadataWaitStarted??=performance.now();
+    // A host with missing link records or interrupted indexing must remain usable.
+    // Keep listening for completion and correct the provisional model afterwards.
+    if(performance.now()-this.metadataWaitStarted>=30000){
+      this.metadataWaitStarted=undefined;
+      new Notice("Graph indexing is incomplete. Showing available files until resolution finishes.");
+      return true;
+    }
+    return false;
+  }
+
+  private waitForGraphMetadata():void {
+    if(this.closed||this.startupPhase!=="waiting")return;
+    if(this.metadataAvailable()){void this.beginStartup();return}
+    this.modelRefreshTimer=window.setTimeout(()=>this.waitForGraphMetadata(),250);
+  }
+
+  async onClose(): Promise<void> { this.closed=true;this.startupCurtain?.remove();this.startupCurtain=undefined;this.cancelStartupAdmission?.();this.setStartupPhase("cancelled");this.workerGeneration++;this.searchGeneration++;this.plugin.unregisterGraph(this);this.disposeWindowMigration?.();this.disposeWindowListeners?.();this.cancelNavigation?.();this.ambientDust?.dispose();this.ambientDust=undefined;if(this.renderFrame)this.graphWindow().cancelAnimationFrame(this.renderFrame);if(this.nodeScaleFrame)window.cancelAnimationFrame(this.nodeScaleFrame);if(this.labelCreationFrame)window.cancelAnimationFrame(this.labelCreationFrame);if(this.modelRefreshTimer)window.clearTimeout(this.modelRefreshTimer);if(this.searchTimer)window.clearTimeout(this.searchTimer);if(this.searchResizeTimer!==undefined)window.clearTimeout(this.searchResizeTimer);this.searchResizeTimer=undefined;for(const timer of this.folderTapTimers.values())window.clearTimeout(timer);this.cancelHoverIntent();this.worker?.postMessage({type:"dispose",version:WORKER_PROTOCOL_VERSION});this.worker?.terminate(); this.overviewGlow?.destroy();this.overviewGlow=undefined;this.overviewLinks?.destroy();this.overviewLinks=undefined;this.pixi?.destroy(true);for(const texture of this.nodeTextures.values())texture.destroy(true);this.nodeTextures.clear();for(const texture of this.iconTextures.values())texture.destroy(true);this.iconTextures.clear();for(const band of this.glowFrames)for(const frame of band)frame.destroy();this.glowCoreTextures?.forEach(texture => texture.destroy(true));this.glowAtlas?.destroy(true); }
 
   private graphWindow(): Window { return this.owningWindow ?? window; }
 
@@ -393,10 +461,10 @@ export class BeautifulGraphView extends ItemView {
     owner.addEventListener("pointermove", event => {
       if (!this.dragged || this.dragState?.pointerId !== event.pointerId) return;
       this.dragButtons = event.buttons;
-      if ((event.buttons & 1) === 0) this.releaseNode(event.pointerId);
+      if ((event.buttons & 1) === 0) this.releaseNode(event.pointerId,false,event.timeStamp);
       else if (!this.canvasHost?.contains(event.target as Node | null)) this.moveNodeDrag(event);
     }, options);
-    owner.addEventListener("pointerup", event => { if (event.button === 0) this.releaseNode(event.pointerId); }, options);
+    owner.addEventListener("pointerup", event => { if (event.button === 0) this.releaseNode(event.pointerId,false,event.timeStamp); }, options);
     this.panelResizeObserver = new ResizeObserver(() => this.queueViewportUpdate());
     this.panelResizeObserver.observe(this.contentEl);
     this.disposeWindowListeners = () => {
@@ -426,10 +494,17 @@ export class BeautifulGraphView extends ItemView {
   }
   private async beginStartup():Promise<void>{
     if(this.closed||this.startupPhase!=="waiting")return;this.startupPhase="building";this.startupMetrics.phase="building";this.startupMetrics.readinessAt=performance.now();this.installModelListeners();
-    const model=buildGraphModel(this.app,this.plugin.settings);if(this.closed)return;this.model=model;this.nodeIndex=new Map(model.nodes.map(node=>[node.id,node]));this.startupMetrics.modelCompleteAt=performance.now();this.startupMetrics.finalNodeCount=model.nodes.length;await new Promise<void>(resolve=>window.requestAnimationFrame(()=>resolve()));if(this.closed||this.startupPhase!=="building")return;
-    const pruned=prunePositionSnapshot(this.plugin.data.positions,model.nodes.map(node=>node.path));if(Object.keys(pruned).length!==Object.keys(this.plugin.data.positions).length){this.plugin.data.positions=pruned;void this.plugin.persistData()}
-    if(this.folderScope&&!model.nodes.some(node=>isPathInFolderScope(node.path,this.folderScope)))this.folderScope="";this.applyScopeFlags();this.preparedInitialTopology=prepareWorkerTopology(this.model.nodes.filter(node=>node.visible),this.model.edges,new Set(),this.plugin.data.positions,Math.random,node=>this.nodeWorldRadius(node),false);
-    await new Promise<void>(resolve=>window.requestAnimationFrame(()=>resolve()));if(this.closed||this.startupPhase!=="building")return;this.updateGraphCount();this.createPanels();
+    const model=buildGraphModel(this.app,this.plugin.settings,()=>void this.plugin.persistData());if(this.closed)return;this.model=model;this.nodeIndex=new Map(model.nodes.map(node=>[node.id,node]));this.startupMetrics.modelCompleteAt=performance.now();this.startupMetrics.finalNodeCount=model.nodes.length;await new Promise<void>(resolve=>window.requestAnimationFrame(()=>resolve()));if(this.closed||this.startupPhase!=="building")return;
+    const pruned=prunePositionSnapshot(this.plugin.data.positions,Array.from(model.inventory!.keys()));if(Object.keys(pruned).length!==Object.keys(this.plugin.data.positions).length){this.plugin.data.positions=pruned;void this.plugin.persistData()}
+    if(this.folderScope&&!this.app.vault.getFolderByPath(this.folderScope))this.folderScope="";this.applyScopeFlags();this.preparedInitialTopology=prepareWorkerTopology(this.model.nodes.filter(node=>node.visible),this.model.edges,new Set(),this.plugin.data.positions,Math.random,node=>this.nodeWorldRadius(node),false);
+    await new Promise<void>(resolve=>window.requestAnimationFrame(()=>resolve()));if(this.closed||this.startupPhase!=="building")return;
+    if(this.pendingModelRefresh){
+      this.pendingModelRefresh=false;
+      this.setStartupPhase("waiting");
+      this.modelRefreshTimer=window.setTimeout(()=>this.waitForGraphMetadata(),250);
+      return;
+    }
+    this.updateGraphCount();this.createPanels();
     this.prepareScene();if(this.closed||this.startupPhase!=="building")return;
     const initialBounds = radiusAwareBounds(this.preparedInitialTopology.nodes.map(node => ({
       x:node.x ?? 0,y:node.y ?? 0,radius:node.radius,
@@ -470,7 +545,7 @@ export class BeautifulGraphView extends ItemView {
     this.physicsTicks = 0;
     this.coordinateResults.clear();
     this.labelLayoutTargets.clear();this.labelDirections.clear();this.labelMotion.clear();this.nextLabelAdjustmentAt=Infinity;
-    if (rebuildModel){this.model = buildGraphModel(this.app, this.plugin.settings);this.nodeIndex=new Map(this.model.nodes.map(node=>[node.id,node]))}
+    if (rebuildModel){this.model = buildGraphModel(this.app, this.plugin.settings,()=>void this.plugin.persistData());this.nodeIndex=new Map(this.model.nodes.map(node=>[node.id,node]))}
     this.applyScopeFlags();
     this.buildScene();
     if(initialOpen)this.startActiveWorker(true,{heat:1});else{this.startActiveWorker(true);if(fitInitial)window.requestAnimationFrame(()=>this.fit(false))}
@@ -567,6 +642,9 @@ export class BeautifulGraphView extends ItemView {
   }
 
   private prepareScene():void{
+    this.nextLayerOrder=0;
+    this.focusMembers=this.focusedNodeIds();
+    for(const layer of [this.glowLayer,this.nodeLayer,this.leaderLayer,this.labelLayer,this.focusGlowLayer,this.focusNodeLayer,this.focusLeaderLayer,this.focusLabelLayer])layer.sortableChildren=true;
     if(this.labelCreationFrame)window.cancelAnimationFrame(this.labelCreationFrame);this.labelCreationFrame=0;this.pendingLabels.clear();
     for(const view of this.edgeViews.values())this.destroyEdgeView(view);this.edgeViews.clear();
     this.territoryLayer.removeChildren().forEach(child=>child.destroy({children:true}));this.lensShapes.clear();this.lensAnimating=false;this.lensStrength=0;this.lastTerritoryUpdate=0;this.lensGeometryDirty=true;
@@ -581,11 +659,18 @@ export class BeautifulGraphView extends ItemView {
     this.rebuildAdjacency();
   }
 
+  private indexRenderedEdge(key:string,edge:GraphModel["edges"][number]):void {
+    this.edgeIndex.set(key,edge);
+    // The same endpoints may gain a reverse arrow or change relationship.
+    const retained=this.edgeViews.get(key);
+    if(retained)retained.edge=edge;
+  }
+
   private rebuildAdjacency():void{
     this.adjacency.clear();this.edgeIndex.clear();this.incidentEdgeKeys.clear();this.pendingEdgeViews.clear();
     for (const edge of this.model.edges) {
       const key=this.edgeKey(edge.source,edge.target);
-      this.edgeIndex.set(key,edge);
+      this.indexRenderedEdge(key,edge);
       for(const id of [edge.source,edge.target]){
         const incident=this.incidentEdgeKeys.get(id);
         if(incident)incident.push(key);else this.incidentEdgeKeys.set(id,[key]);
@@ -611,7 +696,9 @@ export class BeautifulGraphView extends ItemView {
       if(this.closed||this.views.has(node.id))continue;
       this.visibility.set(node.id,node.visible?1:0);
       this.createNodeView(node);
-      this.admitEdgeViews(this.incidentEdgeKeys.get(node.id));
+      // An omitted argument means a full topology scan, never needed for an isolate.
+      const incident=this.incidentEdgeKeys.get(node.id);
+      if(incident)this.admitEdgeViews(incident);
       batch++;
     }
     if(batch){
@@ -624,11 +711,13 @@ export class BeautifulGraphView extends ItemView {
       this.pendingEdgeViews.delete(key);
       const edge=this.edgeIndex.get(key);
       if(!edge||this.edgeViews.has(key))continue;
+      const source=this.views.get(edge.source),target=this.views.get(edge.target);
+      if(!source||!target)continue;
       const line=new Sprite(Texture.WHITE),focus=new Sprite(Texture.WHITE),arrow=new Graphics();
       for(const sprite of [line,focus]){sprite.anchor.set(0,.5);sprite.eventMode="none"}
       arrow.eventMode="none";
       this.links.addChild(line,arrow);this.focusLinks.addChild(focus);
-      this.edgeViews.set(key,{source:edge.source,target:edge.target,line,focus,arrow});
+      this.edgeViews.set(key,{edge,source,target,line,focus,arrow});
       edges++;
     }
     if(!this.startupFirstBatchRecorded&&(this.startupPhase==="prepared"||this.startupPhase==="settling")){
@@ -649,7 +738,19 @@ export class BeautifulGraphView extends ItemView {
   }
   private destroyEdgeView(view:EdgeView):void{view.line.destroy();view.focus.destroy();view.arrow.destroy()}
 
-  private placeLinkSprite(sprite:Sprite,from:GraphNode,to:GraphNode,width:number,color:number,alpha:number):void{const dx=to.x-from.x,dy=to.y-from.y,distance=Math.hypot(dx,dy);sprite.position.set(from.x,from.y);sprite.rotation=Math.atan2(dy,dx);sprite.width=distance;sprite.height=width;sprite.tint=color;sprite.alpha=alpha}
+  private placeLinkSprite(sprite:Sprite,from:GraphNode,to:GraphNode,width:number,color:number,alpha:number):void{
+    const dx=to.x-from.x,dy=to.y-from.y;
+    const retained=sprite as Sprite&{graphDx?:number;graphDy?:number;graphWidth?:number};
+    sprite.position.set(from.x,from.y);
+    // Pan and focus change transforms on the parent or opacity, not edge vectors.
+    if(retained.graphDx!==dx||retained.graphDy!==dy){
+      retained.graphDx=dx;retained.graphDy=dy;
+      sprite.rotation=Math.atan2(dy,dx);
+      sprite.width=Math.hypot(dx,dy);
+    }
+    if(retained.graphWidth!==width){retained.graphWidth=width;sprite.height=width}
+    if(sprite.tint!==color)sprite.tint=color;sprite.alpha=alpha;
+  }
 
   private createNodeView(node: GraphNode): void {
     const glow=new Sprite(this.glowFrames[0]?.[0]);glow.anchor.set(.5);glow.eventMode="none";
@@ -660,7 +761,12 @@ export class BeautifulGraphView extends ItemView {
     const glowCore = new Sprite(this.glowCoreTextures?.[0]);
     glowCore.anchor.set(.5);
     glowCore.eventMode = "none";
-    this.glowLayer.addChild(glow, glowCore);
+    const order=this.nextLayerOrder;
+    this.nextLayerOrder+=2;
+    const crisp=this.focusMembers.has(node.id);
+    glow.zIndex=order;
+    glowCore.zIndex=order+1;
+    (crisp?this.focusGlowLayer:this.glowLayer).addChild(glow, glowCore);
     const surface=new Sprite(this.getNodeTexture(node.color));surface.anchor.set(.5);surface.eventMode="static";surface.cursor="pointer";surface.hitArea={contains:(x:number,y:number)=>textureCircleContains(x,y,surface.texture.width,surface.texture.height)};
     surface.on("pointerover", (e) => {if(!this.isPointerOccluded(e.clientX,e.clientY))this.setHover(node)});
     surface.on("pointerout", () => {if(!shouldClearHoverOnPointerOut(this.dragged?.id))return;this.cancelHoverIntent(node);this.clearHover()});
@@ -672,7 +778,8 @@ export class BeautifulGraphView extends ItemView {
     };
     surface.on("pointerdown", press);
     surface.on("rightdown", press);
-    this.nodeLayer.addChild(surface);
+    surface.zIndex=order;
+    (crisp?this.focusNodeLayer:this.nodeLayer).addChild(surface);
     this.views.set(node.id,{node,surface,glow,glowCore,glowPhase});
     if(this.hasPermanentLabel(node))this.ensureLabel(node);
   }
@@ -695,7 +802,8 @@ export class BeautifulGraphView extends ItemView {
     icon.anchor.set(.5);
     icon.eventMode="none";
     icon.roundPixels=false;
-    this.nodeLayer.addChild(icon);
+    icon.zIndex=view.surface.zIndex+1;
+    (this.focusMembers?.has(view.node.id)?this.focusNodeLayer:this.nodeLayer).addChild(icon);
     view.icon=icon;
     return icon;
   }
@@ -751,8 +859,11 @@ export class BeautifulGraphView extends ItemView {
     label.anchor.set(.5);
     label.eventMode=labelBg.eventMode=leader.eventMode="none";
     label.visible=labelBg.visible=leader.visible=false;
-    this.labelLayer.addChild(labelBg,label);
-    this.leaderLayer.addChild(leader);
+    const crisp=this.focusMembers?.has(node.id);
+    labelBg.zIndex=leader.zIndex=view.surface.zIndex;
+    label.zIndex=labelBg.zIndex+1;
+    (crisp?this.focusLabelLayer:this.labelLayer).addChild(labelBg,label);
+    (crisp?this.focusLeaderLayer:this.leaderLayer).addChild(leader);
     Object.assign(view,{label,labelBg,leader,labelReveal:0,labelRevealTarget:0});
     this.drawLabelBackground(view);
     this.labelLayoutDirty=true;
@@ -805,13 +916,13 @@ export class BeautifulGraphView extends ItemView {
     if(this.searchFallbackLabel!==previous)this.labelLayoutDirty=true;
   }
 
-  private labelCreationEligible(node:GraphNode):boolean {
+  private labelCreationEligible(node:GraphNode,viewport?:WorldViewport):boolean {
     const view=this.views.get(node.id);
     if(!view||view.label||(this.visibility.get(node.id)??0)<=.01)return false;
     const radius=view.renderedRadius??this.nodeWorldRadius(node);
     const context=this.presentedRole(node.id)==="context",lens=this.lensAlpha(node.id);
     if(this.labelThresholdOpacity(view,radius,context,lens,this.isFocusRoot(node.id))<=.001)return false;
-    return circleIntersectsViewport(node.x,node.y,radius,worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,180));
+    return circleIntersectsViewport(node.x,node.y,radius,viewport??worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,180));
   }
   private usesSearchLabels():boolean {
     return !this.searchPreview && this.searchMatches.size>0 && this.searchMatches.size<=120
@@ -978,6 +1089,26 @@ export class BeautifulGraphView extends ItemView {
   private contactRadii = new Map<string,number>();
   private pendingContactRadii?: {revision:number;radii:Map<string,number>};
 
+  private coordinateOrder?: {
+    revision:number;
+    index:Map<string,GraphNode>;
+    ids:readonly string[];
+    nodes:(GraphNode|undefined)[];
+  };
+
+  private orderedCoordinateNodes(ids:readonly string[]):readonly (GraphNode|undefined)[] {
+    const cached=this.coordinateOrder;
+    // Reconciliation replaces the index even when every path survives. Shared
+    // publications retain the order array, while transfers clone it per tick.
+    if(cached&&cached.index===this.nodeIndex&&cached.revision===this.workerGeneration&&
+       (cached.ids===ids||(cached.ids.length===ids.length&&ids.every((id,i)=>id===cached.ids[i])))){
+      return cached.nodes;
+    }
+    const nodes=ids.map(id=>this.nodeIndex.get(id));
+    this.coordinateOrder={revision:this.workerGeneration,index:this.nodeIndex,ids,nodes};
+    return nodes;
+  }
+
   private acceptCoordinateResult(message:WorkerCoordinateMessage):void {
     if(message.transport==="shared"){
       if(message.buffer)this.sharedCoordinateBuffer=message.buffer;
@@ -1001,12 +1132,13 @@ export class BeautifulGraphView extends ItemView {
       this.contactRadii=radiusUpdate.radii;
       this.pendingContactRadii=undefined;
     }
+    const ordered=this.orderedCoordinateNodes(ids);
     let coordinatesChanged=!!radiusUpdate||this.awaitingInitialCoordinates,motion=0;
-    const subpixel=.07/Math.max(.06,this.scale);
+    const subpixel=.07/Math.max(MIN_GRAPH_SCALE,this.scale);
     const valid=(x:number|undefined,y:number|undefined)=>x!==undefined&&y!==undefined&&
       Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=500000&&Math.abs(y)<=500000;
     for(let index=0;index<ids.length;index++){
-      const id=ids[index]!,node=this.nodeIndex.get(id),x=coords[index*2],y=coords[index*2+1];
+      const id=ids[index]!,node=ordered[index],x=coords[index*2],y=coords[index*2+1];
       if(!node||!valid(x,y))continue;
       if(this.pendingRespawn?.has(id)||((this.visibility.get(id)??0)>.01&&
         Math.max(Math.abs(node.x-x!),Math.abs(node.y-y!))>=subpixel)){coordinatesChanged=true;break}
@@ -1015,7 +1147,7 @@ export class BeautifulGraphView extends ItemView {
     // false contacts even when the simulation separated the pair.
     const arrivalTime=this.pendingRespawn?.size?performance.now():undefined;
     if(coordinatesChanged)for(let index=0;index<ids.length;index++){
-      const id=ids[index]!,node=this.nodeIndex.get(id),x=coords[index*2],y=coords[index*2+1];
+      const id=ids[index]!,node=ordered[index],x=coords[index*2],y=coords[index*2+1];
       if(!node||!valid(x,y))continue;
       if(this.pendingRespawn?.delete(id)&&node.visible){
         this.visibility.set(id,1);
@@ -1096,7 +1228,12 @@ export class BeautifulGraphView extends ItemView {
     if(progress)progress.longestPopulateMs=Math.max(progress.longestPopulateMs,populatedAt-populateAt);
     const graphDirty=dirty&~PresentationDirty.Panels;
     const graphChanged=graphDirty!==0||this.views.size!==before||this.edgeViews.size!==beforeEdges;
-    if(graphChanged){this.renderFrameBody(graphDirty);this.inspectPaintedContacts();}
+    if(graphChanged){
+      const populated=this.views.size!==before||this.edgeViews.size!==beforeEdges;
+      const passes=populated?PresentationDirty.All:graphDirty;
+      this.renderFrameBody(passes);
+      if(passes&(PresentationDirty.Nodes|PresentationDirty.Camera|PresentationDirty.Coordinates|PresentationDirty.Lens))this.inspectPaintedContacts();
+    }
     const twinkled = this.advanceGlowTwinkle(animationTime);
     if(graphChanged||twinkled||(dirty&PresentationDirty.Panels)!==0||rerasterized?.length){
       const submitAt=performance.now();
@@ -1115,8 +1252,11 @@ export class BeautifulGraphView extends ItemView {
   private advanceGlowTwinkle(now: number): boolean {
     if (this.dragState?.moved || now - this.lastGlowTwinkle < 75 || this.glowReducedMotion?.matches) return false;
     this.lastGlowTwinkle = now;
-    let changed = false;
-    for (const view of this.views.values()) {
+    let changed=this.batchingGlow&&this.overviewGlow?this.overviewGlow.twinkle(now):false;
+    const targets=this.batchingGlow?this.focusMembers:this.views.keys();
+    for(const id of targets){
+      const view=this.views.get(id);
+      if(!view)continue;
       if (view.glowPhase === undefined || !view.glowTwinkles || !view.glow.visible) continue;
       view.glow.rotation = view.glowPhase + .23 * Math.sin(now * .00135 + view.glowPhase);
       changed = true;
@@ -1130,7 +1270,9 @@ export class BeautifulGraphView extends ItemView {
     this.world.position.set(this.offset.x, this.offset.y); this.world.scale.set(this.scale);
     this.focusWorld.position.set(this.offset.x,this.offset.y);this.focusWorld.scale.set(this.scale);
     this.tetherWorld.position.set(this.offset.x,this.offset.y);this.tetherWorld.scale.set(this.scale);this.labelWorld.position.set(this.offset.x,this.offset.y);this.labelWorld.scale.set(this.scale);
-    this.focusBlur.strength=this.focusProgress*1.4;this.scene.filters=this.focusProgress>.01&&!this.dragged?[this.focusBlur]:[];if(this.pixi)this.scene.filterArea=this.pixi.screen;
+    this.focusBlur.strength=this.focusProgress*1.4;const blur=this.focusProgress>.01&&!this.dragged;
+    if(!!this.scene.filters?.length!==blur)this.scene.filters=blur?[this.focusBlur]:[];
+    if(this.pixi)this.scene.filterArea=this.pixi.screen;
     const now=performance.now();
     this.iconCreationsRemaining=6;
     const shadow=normalizeLabelSetting("labelShadowIntensity",this.plugin.settings.display.labelShadowIntensity);
@@ -1148,38 +1290,76 @@ export class BeautifulGraphView extends ItemView {
     }
     const viewportWidth=this.contentEl.clientWidth,viewportHeight=this.contentEl.clientHeight,focusRoots=this.activeFocusRoots(),focusedNodes=this.focusedNodeIds(focusRoots),hasFocus=focusRoots.size>0,linkViewport=worldViewport(viewportWidth,viewportHeight,this.scale,this.offset,24),circleViewport=worldViewport(viewportWidth,viewportHeight,this.scale,this.offset,12),labelViewport=worldViewport(viewportWidth,viewportHeight,this.scale,this.offset,180);
     this.updateSearchFallbackLabel(labelViewport);
-    const endpointAlpha = (id: string, visibility: number, context: boolean) => {
-      const lens = this.lensAlpha(id);
-      const focus = !hasFocus || focusedNodes.has(id) ? 1 : 1 - this.focusProgress * .85;
-      return visibility * lens * focus * (context && !focusRoots.has(id) ? .5 : 1);
-    };
-    for (const view of this.views.values()) this.updateNodeView(view, !hasFocus || focusedNodes.has(view.node.id),circleViewport,labelViewport);
-    this.snapRadiiOnPaint=false;
-    for (const [key, view] of this.edgeViews) {
-      const edge = this.edgeIndex.get(key), source = this.nodeIndex.get(view.source), target = this.nodeIndex.get(view.target);
-      const a = this.visibility.get(view.source) ?? 0, b = this.visibility.get(view.target) ?? 0;
-      const sourceContext = this.presentedRole(view.source) === "context", targetContext = this.presentedRole(view.target) === "context";
-      const allowed = edge && source && target && a > .01 && b > .01 && !(sourceContext && targetContext)
-        && (this.plugin.settings.display.showSiblingLinks || edge.relationship !== "sibling")
-        && segmentIntersectsViewport(source, target, linkViewport);
-      if (!allowed || !edge || !source || !target) {
-        view.line.visible = view.focus.visible = view.arrow.visible = false;
-        continue;
+    const shared=PresentationDirty.Camera|PresentationDirty.Coordinates|PresentationDirty.Focus|PresentationDirty.Lens;
+    if(dirty&(shared|PresentationDirty.Nodes)){
+      // Only the full overview has a shared mapping from base to requested radius.
+      // Fresh per pass so viewport, sizing and settings changes take effect immediately.
+      const radii=!this.search&&!this.searchConnectionSizes&&!this.fadingRoles?.size&&!this.searchRoles.size?new Map<number,number>():undefined;
+      if(!this.overviewGlow&&this.views.size>1000&&this.glowAtlas&&this.glowCoreTextures&&this.overviewLinks){
+        this.overviewGlow=new OverviewGlow(this.glowAtlas,this.glowCoreTextures[0]);
+        this.world.addChildAt(this.overviewGlow.mesh,this.world.getChildIndex(this.glowLayer));
       }
-      const opacity = Math.min(endpointAlpha(view.source, a, sourceContext), endpointAlpha(view.target, b, targetContext))
-        * this.returningLinkOpacity(view.source,view.target,now);
-      const related = !hasFocus || focusRoots.has(view.source) || focusRoots.has(view.target);
-      const width = this.plugin.settings.display.linkThickness / this.scale;
-      const color = related ? 0x668899 : 0x334455, alpha = .32 * opacity;
-      view.line.visible = true;
-      this.placeLinkSprite(view.line, source, target, width, color, alpha);
-      view.focus.visible = hasFocus && related;
-      if (view.focus.visible) this.placeLinkSprite(view.focus, source, target, width, 0x7da8b8, .42 * opacity);
-      view.arrow.visible = this.plugin.settings.display.arrows && (edge.forward || edge.reverse);
-      if (view.arrow.visible) {
-        view.arrow.clear();
-        if (edge.forward) this.drawArrow(view.arrow, source, target, color, alpha);
-        if (edge.reverse) this.drawArrow(view.arrow, target, source, color, alpha);
+      if(this.overviewGlow){
+        this.batchingGlow=this.views.size>1000&&!this.search&&!this.lensStrength;
+        this.glowLayer.visible=!this.batchingGlow;
+        if(this.batchingGlow)this.overviewGlow.begin(this.views.size);
+        else this.overviewGlow.mesh.visible=false;
+      }
+      this.plainOverview=!!radii&&this.batchingGlow&&!hasFocus&&!this.focusProgress&&!this.focusPinned&&!this.visibilityTransitions.size;
+      for (const view of this.views.values()) this.updateNodeView(view,!hasFocus||focusedNodes.has(view.node.id),circleViewport,labelViewport,radii);
+      if(this.batchingGlow)this.overviewGlow?.finish();
+    }else if(dirty&PresentationDirty.Labels){
+      for(const view of this.views.values()){
+        if((this.visibility.get(view.node.id)??0)<=.01)continue;
+        if(view.label)this.updateLabelPresentation(view,!hasFocus||focusedNodes.has(view.node.id),labelViewport,view.renderedRadius);
+        else if(this.labelCreationEligible(view.node,labelViewport))this.scheduleLabelCreation(view.node);
+      }
+    }
+    this.snapRadiiOnPaint=false;
+    const display=this.plugin.settings.display,width=display.linkThickness/this.scale;
+    const returning=!!this.returningLinkFades?.size;
+    if(dirty&(shared|PresentationDirty.Links)){
+      const batch=this.overviewLinks;
+      const useBatch=batch&&this.edgeViews.size>=1000&&!display.arrows
+        &&!this.search&&!returning&&!this.lensStrength&&!this.visibilityTransitions.size&&!this.fadingRoles.size
+        &&!this.searchRoles.size;
+      if(batch){
+        this.links.visible=this.focusLinks.visible=!useBatch;
+        if(useBatch)batch.begin(hasFocus,this.focusProgress);
+        else batch.hide();
+      }
+      if(useBatch){
+        // The GPU clips straight lines. Keep per-edge fades on the sprite path.
+        for(const {edge,source,target} of this.edgeViews.values()){
+          if(source.linkAlpha===undefined||target.linkAlpha===undefined)continue;
+          if(!display.showSiblingLinks&&edge.relationship==="sibling")continue;
+          const related=!hasFocus||!!source.linkRoot||!!target.linkRoot;
+          const dimmed=hasFocus&&(source.linkAlpha<1||target.linkAlpha<1);
+          batch.line(source.node.x,source.node.y,target.node.x,target.node.y,width,hasFocus,related,dimmed);
+        }
+        batch.finish();
+      }else for (const view of this.edgeViews.values()) {
+        const {edge,source:from,target:to}=view,source=from.node,target=to.node;
+        const a=from.linkAlpha,b=to.linkAlpha;
+        if(a===undefined||b===undefined||(from.linkContext&&to.linkContext)
+          ||(!display.showSiblingLinks&&edge.relationship==="sibling")
+          ||!segmentIntersectsViewport(source,target,linkViewport)){
+          view.line.visible = view.focus.visible = view.arrow.visible = false;
+          continue;
+        }
+        const opacity=Math.min(a,b)*(returning?this.returningLinkOpacity(source.id,target.id,now):1);
+        const related=!hasFocus||from.linkRoot||to.linkRoot;
+        const color = related ? 0x668899 : 0x334455, alpha = .32 * opacity;
+        view.line.visible = true;
+        this.placeLinkSprite(view.line, source, target, width, color, alpha);
+        view.focus.visible = hasFocus && !!related;
+        if (view.focus.visible) this.placeLinkSprite(view.focus, source, target, width, 0x7da8b8, .42 * opacity);
+        view.arrow.visible = this.plugin.settings.display.arrows && (edge.forward || edge.reverse);
+        if (view.arrow.visible) {
+          view.arrow.clear();
+          if (edge.forward) this.drawArrow(view.arrow, source, target, color, alpha);
+          if (edge.reverse) this.drawArrow(view.arrow, target, source, color, alpha);
+        }
       }
     }
     if((dirty&(PresentationDirty.Labels|PresentationDirty.Coordinates|PresentationDirty.Camera|PresentationDirty.Focus))||this.labelLayoutDirty||this.zoomAnimating)this.layoutLabels();
@@ -1188,42 +1368,74 @@ export class BeautifulGraphView extends ItemView {
 
   private drawArrow(graphics:Graphics,from:GraphNode,to:GraphNode,color:number,alpha:number):void {const angle=Math.atan2(to.y-from.y,to.x-from.x),radius=this.displayRadius(to),size=6/this.scale,tipX=to.x-Math.cos(angle)*radius,tipY=to.y-Math.sin(angle)*radius,baseX=tipX-Math.cos(angle)*size,baseY=tipY-Math.sin(angle)*size,normalX=-Math.sin(angle)*size*.55,normalY=Math.cos(angle)*size*.55;graphics.moveTo(tipX,tipY).lineTo(baseX+normalX,baseY+normalY).lineTo(baseX-normalX,baseY-normalY).closePath().fill({color,alpha})}
 
-  private updateNodeView(view: NodeView, related: boolean, circleViewport=worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,12),labelViewport=worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,180)): void {
-    const { node, surface, glow:glowSprite } = view; const role=this.presentedRole(node.id),isContext=role==="context",focused=this.isFocusRoot(node.id),color=isContext?0x8a94a6:Number.parseInt(node.color.slice(1), 16); const visibility=this.visibility.get(node.id)??0,focusAlpha=related?1:1-this.focusProgress*.85,lensAlpha=this.lensAlpha(node.id),roleAlpha=isContext&&!focused?.5:1;
+  private updateNodeView(view: NodeView, related: boolean, circleViewport=worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,12),labelViewport=worldViewport(this.contentEl.clientWidth,this.contentEl.clientHeight,this.scale,this.offset,180),radii?:Map<number,number>): void {
+    const {node,surface,glow:glowSprite}=view;
+    const plain=this.plainOverview&&node.visible;
+    const isContext=!radii&&this.presentedRole(node.id)==="context";
+    const focused=!plain&&this.isFocusRoot(node.id);
+    const visibility=plain?1:this.visibility.get(node.id)??0;
+    const focusAlpha=related?1:1-this.focusProgress*.85;
+    const lensAlpha=plain?1:this.lensAlpha(node.id);
+    const roleAlpha=isContext&&!focused?.5:1;
+    // Link-only frames change appearance or fades. Endpoint state changes always
+    // invalidate nodes as well, including search, camera, focus and lens motion.
+    view.linkAlpha=visibility>.01?visibility*lensAlpha*focusAlpha*roleAlpha:undefined;
+    view.linkRoot=focused;
+    view.linkContext=isContext;
     if(visibility<=.01){surface.visible=glowSprite.visible=false;if(view.glowCore)view.glowCore.visible=false;if(view.icon)view.icon.visible=false;if(view.label){view.label.visible=false;view.labelCandidate=false;view.labelPlaced=undefined;view.labelPlacementPending=undefined;view.labelRequestedOpacity=0;view.labelRevealTarget=0;view.labelReveal=0;this.animatingLabelReveals.delete(node.id)}if(view.labelBg)view.labelBg.visible=false;if(view.leader)view.leader.visible=false;return}
-    const r = this.advanceNodeRadius(view);
+    const r = this.advanceNodeRadius(view,radii);
     const radiusT = this.maxRadius === this.minRadius ? 1 : Math.max(0, Math.min(1, (node.radius-this.minRadius)/(this.maxRadius-this.minRadius)));
     const selected = this.focusPinned && this.selectedFocusIds.has(node.id);
     const { glow, glowSize } = this.plugin.settings.display;
-    const glowAmount = !selected && isContext ? 0 : glowStrength(glow, radiusT, selected);
+    let style=view.glowStyle;
+    if(!style||style.level!==glow||style.ratio!==radiusT||style.selected!==selected||style.context!==isContext||style.color!==node.color){
+      const amount=!selected&&isContext?0:glowStrength(glow,radiusT,selected);
+      style=view.glowStyle={level:glow,ratio:radiusT,selected,context:isContext,amount,
+        color:node.color,tint:isContext?0x8a94a6:Number.parseInt(node.color.slice(1),16),
+        noise:glowNoiseLevel(glow,amount),coreAlpha:1-(1-amount)**(selected?3.8:2.1)};
+    }
+    const glowAmount=style.amount;
     const paintedRadius = paintedNodeRadius(r);
     const requestedReach = Math.max(paintedRadius + 1.1 / this.scale, paintedRadius * (1 + (4 - 3 * radiusT) * glowSize));
     const circleVisible = circleIntersectsViewport(node.x, node.y, r, circleViewport);
     surface.visible = circleVisible;
     if (circleVisible) {
       surface.position.set(node.x, node.y);
-      const texture = this.getNodeTexture(isContext ? "#8A94A6" : node.color);
-      if (surface.texture !== texture) surface.texture = texture;
-      if (surface.width !== r * 2) surface.width = r * 2;
-      if (surface.height !== r * 2) surface.height = r * 2;
-      surface.alpha = visibility * focusAlpha * lensAlpha * roleAlpha;
+      const color=isContext?"#8A94A6":node.color;
+      if(view.surfaceColor!==color){
+        surface.texture=this.getNodeTexture(color);
+        view.surfaceColor=color;
+      }
+      if(view.surfaceSize!==r){surface.width=surface.height=r*2;view.surfaceSize=r}
+      if(surface.alpha!==view.linkAlpha)surface.alpha=view.linkAlpha??0;
     }
-    glowSprite.visible = glowAmount > 0 && circleIntersectsViewport(node.x, node.y, requestedReach * 1.15, circleViewport);
-    const glowFrameIndex = glowSprite.visible ? glowEdgeFrame(paintedRadius, requestedReach) : 0;
-    if (glowSprite.visible) {
-      const frameIndex = glowFrameIndex;
-      const noise = glowNoiseLevel(glow, glowAmount);
+    const haloVisible=glowAmount>0&&circleIntersectsViewport(node.x,node.y,requestedReach*1.15,circleViewport);
+    // Focused members still use their original sharp foreground layer.
+    const batchHalo=this.batchingGlow&&(plain||!this.focusMembers.has(node.id));
+    if(!batchHalo)glowSprite.visible=haloVisible;
+    if(haloVisible){
+      // During physics motion positions change independently of the halo geometry.
+      if(style.paintedRadius!==paintedRadius||style.reach!==requestedReach){
+        style.paintedRadius=paintedRadius;
+        style.reach=requestedReach;
+        style.frameIndex=glowEdgeFrame(paintedRadius,requestedReach);
+        style.diameter=2*paintedRadius/glowEdgeFraction(style.frameIndex);
+      }
+      const noise = style.noise;
       view.glowTwinkles = noise > 0;
-      const frame = this.glowFrames[noise]?.[frameIndex];
-      const glowDiameter = 2 * paintedRadius / glowEdgeFraction(frameIndex);
-      if (frame && frame !== glowSprite.texture) glowSprite.texture = frame;
-      glowSprite.position.set(node.x, node.y);
-      if (glowSprite.tint !== color) glowSprite.tint = color;
-      if (glowSprite.width !== glowDiameter) glowSprite.width = glowDiameter;
-      if (glowSprite.height !== glowDiameter) glowSprite.height = glowDiameter;
-      glowSprite.alpha = visibility * focusAlpha * lensAlpha * glowAmount;
+      if(batchHalo&&this.overviewGlow){
+        this.overviewGlow.add(node.x,node.y,style.diameter!,paintedRadius,style.frameIndex!,noise,view.glowPhase??0,style.tint,visibility*focusAlpha*glowAmount,visibility*focusAlpha*style.coreAlpha);
+      }else{
+        const frame = this.glowFrames[noise]?.[style.frameIndex!];
+        const glowDiameter = style.diameter!;
+        if (frame && frame !== glowSprite.texture) glowSprite.texture = frame;
+        glowSprite.position.set(node.x, node.y);
+        if (glowSprite.tint !== style.tint) glowSprite.tint = style.tint;
+        if(view.haloSize!==glowDiameter){glowSprite.width=glowSprite.height=glowDiameter;view.haloSize=glowDiameter}
+        glowSprite.alpha = visibility * focusAlpha * lensAlpha * glowAmount;
+      }
     }
-    if (view.glowCore) {
+    if (!batchHalo&&view.glowCore) {
       const hot = view.glowCore;
       hot.visible = glowSprite.visible;
       if (hot.visible) {
@@ -1231,24 +1443,38 @@ export class BeautifulGraphView extends ItemView {
         if (core && hot.texture !== core) hot.texture = core;
         hot.position.copyFrom(glowSprite.position);
         const diameter = 2 * paintedRadius / GLOW_CORE_CONTACT;
-        if (hot.width !== diameter) hot.width = diameter;
-        if (hot.height !== diameter) hot.height = diameter;
-        hot.alpha = visibility * focusAlpha * lensAlpha * (1 - (1 - glowAmount) ** (selected ? 3.8 : 2.1));
+        if(view.coreSize!==diameter){hot.width=hot.height=diameter;view.coreSize=diameter}
+        hot.alpha = visibility * focusAlpha * lensAlpha * style.coreAlpha;
       }
+    }
+    // At overview scale, most nodes cannot reach either reveal threshold.
+    // Keep the normal path for labels, visible icons and pinned nodes.
+    const px=r*this.scale;
+    if(plain&&!view.label&&!view.icon&&!node.alwaysLabel&&!this.pinnedLabelPaths.size&&
+      px*.9*Math.max(.1,this.rasterResolution.canvas)<=4&&
+      px*2<this.plugin.settings.display.labelThreshold-Math.max(2,this.plugin.settings.display.labelThreshold*.055)){
+      view.labelThresholdPass=false;
+      view.labelThresholdValue=this.plugin.settings.display.labelThreshold;
+      return;
     }
     if(!view.icon&&circleVisible&&!isContext&&node.icon&&iconPixelOpacity(r*this.scale,this.rasterResolution.canvas,this.presentedHub(node))>0){
       if(this.iconCreationsRemaining>0){this.iconCreationsRemaining--;this.ensureIcon(view)}
       else{this.presentationInvalidation.mark(PresentationDirty.Nodes);this.renderIdle.changed()}
     }if(view.icon){this.updateIconPresentation(view,related,r,isContext,lensAlpha,visibility,focusAlpha);view.icon.visible=view.icon.visible&&circleVisible}
-    if(!view.label&&this.labelCreationEligible(node))this.scheduleLabelCreation(node);if(view.label)this.updateLabelPresentation(view,related,labelViewport,r,isContext,lensAlpha,visibility,focusAlpha,focused);
+    if(!view.label&&this.labelThresholdOpacity(view,r,isContext,lensAlpha,focused)>.001&&circleIntersectsViewport(node.x,node.y,r,labelViewport))this.scheduleLabelCreation(node);if(view.label)this.updateLabelPresentation(view,related,labelViewport,r,isContext,lensAlpha,visibility,focusAlpha,focused);
   }
 
-  private advanceNodeRadius(view:NodeView):number {
-    const requested=this.nodeWorldRadius(view.node),approved=this.contactRadii?.get(view.node.id);
+  private advanceNodeRadius(view:NodeView,radii?:Map<number,number>):number {
+    const node=view.node,approved=this.contactRadii?.get(node.id);
+    let requested=node.alwaysLabel?undefined:radii?.get(node.radius);
+    if(requested===undefined){
+      requested=this.nodeWorldRadius(node);
+      if(!node.alwaysLabel)radii?.set(node.radius,requested);
+    }
     if(!view.node.visible)return view.renderedRadius=view.renderedRadius??requested;
     const target=Math.min(requested,approved??Infinity);
     const current=Math.min(view.renderedRadius??target,approved??Infinity);
-    if(this.snapRadiiOnPaint)return view.renderedRadius=target;
+    if(current===target||this.snapRadiiOnPaint)return view.renderedRadius=target;
     const next=current+(target-current)*(1-Math.exp(-this.renderedDelta/(this.searchResizeTimer!==undefined||this.search?175:95)));
     if(Math.abs(target-next)*this.scale>.06){
       this.presentationInvalidation.mark(PresentationDirty.Nodes|PresentationDirty.Links|PresentationDirty.Labels);
@@ -1343,6 +1569,11 @@ export class BeautifulGraphView extends ItemView {
         const {radius,sx,sy,pill:{width:pillWidth,height:pillHeight,radius:pillRadius}}=this.labelGeometry(v,envelope,size,1);
         return{v,sx,sy,radius,w:pillWidth+8,h:pillHeight+6,pillWidth,pillHeight,pillRadius,x:sx,y:sy,homeX:sx,homeY:sy};
       });
+      // Fading labels still need their final placement, but no new collision solve.
+      if(!labels.length){
+        this.positionLabelsAndLeaders(envelope,size);
+        return;
+      }
       const obstacles=this.model.nodes.filter(node=>(this.visibility.get(node.id)??0)>.01&&this.searchRoles.get(node.id)!=="hidden")
         .map(node=>({id:node.id,x:this.offset.x+node.x*this.scale,y:this.offset.y+node.y*this.scale,radius:this.displayRadius(node)*this.scale}));
       const grid=new PointGrid(obstacles);
@@ -1503,7 +1734,18 @@ export class BeautifulGraphView extends ItemView {
     }
   }
 
-  private nodeDisplayAllowed(node:GraphNode):boolean{return nodeAllowed(node.path,this.plugin.settings.groups,this.plugin.settings.other.visible)&&isPathInFolderScope(node.path,this.folderScope)&&orphanAllowed(node.degree,this.plugin.settings.display.showOrphans)}
+  private visibilityGroups?:BeautifulGraphSettings["groups"];
+  private visibilityLookup?:ReturnType<typeof groupLookup>;
+
+  private nodeDisplayAllowed(node:GraphNode):boolean{
+    const settings=this.plugin.settings;
+    if(!this.visibilityLookup||this.visibilityGroups!==settings.groups){
+      this.visibilityGroups=settings.groups;
+      this.visibilityLookup=groupLookup(settings.groups);
+    }
+    const {group,visible}=this.visibilityLookup(node.path);
+    return (group?visible:settings.other.visible)&&isPathInFolderScope(node.path,this.folderScope)&&orphanAllowed(node.degree,settings.display.showOrphans);
+  }
   private applyScopeFlags():void {
     for(const node of this.model.nodes)node.visible=this.nodeDisplayAllowed(node);
     this.refreshNodeSizing();
@@ -1695,7 +1937,7 @@ export class BeautifulGraphView extends ItemView {
     for(const [id,started] of this.returningLinkFades)if(now-started>=RETURNING_LINK_FADE_MS)this.returningLinkFades.delete(id);
     return true;
   }
-  private updateGraphCount():void {const count=this.contentEl.querySelector<HTMLElement>(".beautiful-graph-count"),visible=this.model.nodes.filter(node=>node.visible).length,total=this.model.nodes.length;if(count)count.textContent=visible<total?`${visible} / ${total} Nodes`:`${total} Nodes`}
+  private updateGraphCount():void {const count=this.contentEl.querySelector<HTMLElement>(".beautiful-graph-count"),visible=this.model.nodes.filter(node=>node.visible).length,total=this.model.nodes.length;if(count)count.textContent=!visible?"No nodes · Check Display → File types and filters":visible<total?`${visible} / ${total} Nodes`:`${total} Nodes`}
   private updateBreadcrumb():void {this.contentEl.querySelector(".beautiful-graph-breadcrumb")?.remove();if(!this.folderScope)return;const bar=this.contentEl.createDiv({cls:"beautiful-graph-breadcrumb"}),parts=this.folderScope.split("/");const home=bar.createEl("button",{text:"Vault"});home.onclick=()=>this.leaveFolderScope("");let path="";for(let index=0;index<parts.length;index++){bar.createSpan({text:"›"});path=path?`${path}/${parts[index]}`:parts[index]!;if(index===parts.length-1)bar.createSpan({cls:"is-current",text:folderDisplayName(path)});else{const target=path,button=bar.createEl("button",{text:folderDisplayName(path)});button.onclick=()=>this.leaveFolderScope(target)}}}
 
   private setHover(node: GraphNode): void {if(this.movingSelection||!acceptsHoverWhileDragging(this.dragged?.id)||this.focusPinned||this.hoverCandidate===node.id||(this.hovered?.id===node.id&&this.focusTarget===1))return;this.cancelHoverIntent();this.hoverCandidate=node.id;this.hoverTimer=window.setTimeout(()=>{if(this.hoverCandidate!==node.id||!acceptsHoverWhileDragging(this.dragged?.id)||this.focusPinned)return;this.hoverTimer=undefined;this.hoverCandidate=undefined;this.ensureLabel(node);this.hovered=node;this.setFocusLayers();this.showTooltip(node);this.renderGraph();this.animateFocus(1)},200)}
@@ -1709,8 +1951,30 @@ export class BeautifulGraphView extends ItemView {
   private clearHoverImmediate():void {this.cancelHoverIntent();if(this.focusPinned||!this.hovered)return;this.focusAnimation++;this.focusTarget=0;this.focusProgress=0;this.hovered=undefined;this.hideTooltip();this.setFocusLayers();this.scene.filters=[];this.renderGraph()}
   private animateFocus(target:number,done?:()=>void):void {this.focusTarget=target;const token=++this.focusAnimation,start=this.focusProgress,begin=performance.now();const tick=(now:number)=>{if(token!==this.focusAnimation)return;const p=Math.min(1,(now-begin)/110),ease=p*p*(3-2*p);this.focusProgress=start+(target-start)*ease;this.renderFocusFrame();if(p<1)window.requestAnimationFrame(tick);else done?.()};window.requestAnimationFrame(tick)}
   private renderFocusFrame():void {this.changedFor("focus")}
-  private applyFocusFrame():void {const active=this.activeFocusRoots().size>0;this.focusBlur.strength=this.focusProgress*1.4;this.scene.filters=this.focusProgress>.01&&!this.dragged?[this.focusBlur]:[];if(this.pixi)this.scene.filterArea=this.pixi.screen;this.links.alpha=active?1-this.focusProgress*.88:1;this.focusLinks.alpha=active?this.focusProgress:0}
-  private setFocusLayers():void {const focused=this.focusedNodeIds();for(const view of this.views.values()){const crisp=focused.has(view.node.id);(crisp?this.focusGlowLayer:this.glowLayer).addChild(view.glow);if(view.glowCore)(crisp?this.focusGlowLayer:this.glowLayer).addChild(view.glowCore);if(view.leader)(crisp?this.focusLeaderLayer:this.leaderLayer).addChild(view.leader);(crisp?this.focusNodeLayer:this.nodeLayer).addChild(view.surface);if(view.icon)(crisp?this.focusNodeLayer:this.nodeLayer).addChild(view.icon);if(view.labelBg)(crisp?this.focusLabelLayer:this.labelLayer).addChild(view.labelBg);if(view.label)(crisp?this.focusLabelLayer:this.labelLayer).addChild(view.label)}}
+  private applyFocusFrame():void {const active=this.activeFocusRoots().size>0;this.focusBlur.strength=this.focusProgress*1.4;const blur=this.focusProgress>.01&&!this.dragged;
+    if(!!this.scene.filters?.length!==blur)this.scene.filters=blur?[this.focusBlur]:[];
+    if(this.pixi)this.scene.filterArea=this.pixi.screen;this.links.alpha=active?1-this.focusProgress*.88:1;this.focusLinks.alpha=active?this.focusProgress:0}
+  private setFocusLayers():void {
+    const focused=this.focusedNodeIds(),previous=this.focusMembers;
+    const move=(id:string,crisp:boolean)=>{
+      const view=this.views.get(id);
+      if(!view)return;
+      const glow=crisp?this.focusGlowLayer:this.glowLayer;
+      const nodes=crisp?this.focusNodeLayer:this.nodeLayer;
+      const labels=crisp?this.focusLabelLayer:this.labelLayer;
+      glow.addChild(view.glow);
+      if(view.glowCore)glow.addChild(view.glowCore);
+      if(view.leader)(crisp?this.focusLeaderLayer:this.leaderLayer).addChild(view.leader);
+      nodes.addChild(view.surface);
+      if(view.icon)nodes.addChild(view.icon);
+      if(view.labelBg)labels.addChild(view.labelBg);
+      if(view.label)labels.addChild(view.label);
+    };
+    // Pixi removes and appends even same-parent children. Move only the difference.
+    for(const id of previous)if(!focused.has(id))move(id,false);
+    for(const id of focused)if(!previous.has(id))move(id,true);
+    this.focusMembers=focused;
+  }
 
   private createToolbar(): void {
     const bar = this.contentEl.createDiv({ cls: "beautiful-graph-toolbar" });
@@ -1933,7 +2197,7 @@ export class BeautifulGraphView extends ItemView {
   public enterLensScope(path:string):void{this.enterFolderScope(path)}
   public hasFolderLens(path:string):boolean{return this.activeLenses.has(path)}
   public useOnlyFolderLens(path:string):void{this.activeLenses.clear();this.activeLenses.add(path);this.lensGeometryDirty=true;this.syncFileExplorerLensRows();this.createPanels();this.changedFor("folder-lens");this.retainInteractionFocus()}
-  public toggleFolderGroup(path:string):void{const found=this.plugin.settings.groups.find(g=>g.root===path);this.pushHistory();if(found)this.plugin.settings.groups=this.plugin.settings.groups.filter(g=>g.id!==found.id);else this.plugin.settings.groups.push(this.makeManualGroup(path));this.applyGroupChanges();this.retainInteractionFocus()}
+  public toggleFolderGroup(path:string):void{const found=this.plugin.settings.groups.find(g=>g.root===path);this.pushHistory();if(found)this.removeFolderGroup(found.root);else this.plugin.settings.groups.push(this.makeManualGroup(path));this.applyGroupChanges();this.retainInteractionFocus()}
   public toggleGroupVisibility(path:string):void{const group=this.plugin.settings.groups.find(g=>g.root===path);if(!group)return;this.pushHistory();group.visible=!group.visible;this.applyGroupChanges();this.retainInteractionFocus()}
   public revealFolderGroup(path:string):void{const panel=this.contentEl.querySelector<HTMLElement>(".beautiful-panel-groups"),group=this.plugin.settings.groups.find(candidate=>candidate.root===path),row=group?this.contentEl.querySelector<HTMLElement>(`.beautiful-group-row[data-group-id="${CSS.escape(group.id)}"]`):null;if(panel){panel.style.zIndex=String(++this.panelZ);row?.scrollIntoView({block:"center",behavior:"smooth"});row?.animate([{background:"#44d7b644"},{background:"transparent"}],{duration:900})}this.retainInteractionFocus()}
   public editFolderGroup(path:string):void{this.revealFolderGroup(path);const group=this.plugin.settings.groups.find(candidate=>candidate.root===path),row=group?this.contentEl.querySelector<HTMLElement>(`.beautiful-group-row[data-group-id="${CSS.escape(group.id)}"]`):null;row?.querySelector<HTMLButtonElement>(".beautiful-group-swatch")?.click()}
@@ -1960,7 +2224,7 @@ export class BeautifulGraphView extends ItemView {
     const current=this.searchReads.get(path);
     if(current)return current;
     const file=this.app.vault.getAbstractFileByPath(path);
-    const source=file instanceof TFile?this.app.vault.cachedRead(file):Promise.resolve("");
+    const source=file instanceof TFile&&extension(path)==="md"?this.app.vault.cachedRead(file):Promise.resolve("");
     const read:Promise<SearchBodyRead>=source.then<SearchBodyRead,SearchBodyRead>(content=>{
       if(this.searchReads.get(path)!==read)return "superseded";
       this.searchBodies.set(path,content.toLowerCase());
@@ -2129,21 +2393,31 @@ export class BeautifulGraphView extends ItemView {
   private createGroupsPanel():void{this.createPanel("groups","Groups",body=>{
     body.addClass("beautiful-groups-body");const all=body.createEl("label",{cls:"beautiful-groups-all"}),allBox=all.createEl("input",{type:"checkbox",attr:{"aria-label":`Toggle all Groups (${this.model.nodes.length} nodes)`}}),visible=this.plugin.settings.groups.filter(g=>g.visible).length+(this.plugin.settings.other.visible?1:0),total=this.plugin.settings.groups.length+1;allBox.checked=visible===total;allBox.indeterminate=visible>0&&visible<total;all.createSpan({text:"All Groups"});const deleteAll=all.createEl("button",{cls:"beautiful-groups-clear",text:"X",attr:{"aria-label":"Delete all groups"}});allBox.onchange=()=>{this.pushHistory();for(const g of this.plugin.settings.groups)g.visible=allBox.checked;this.plugin.settings.other.visible=allBox.checked;this.plugin.settings.otherVisible=allBox.checked;this.applyGroupChanges()};deleteAll.onclick=event=>{event.preventDefault();this.deleteAllGroups();const update=()=>{const seconds=Math.ceil(((this.presetOverwriteArmed.get("delete-all-groups")??0)-Date.now())/1000);if(seconds>0&&deleteAll.isConnected){deleteAll.addClass("is-armed");deleteAll.textContent=String(seconds);window.setTimeout(update,250)}else if(deleteAll.isConnected){deleteAll.removeClass("is-armed");deleteAll.textContent="X"}};update()};
     const lenses=body.createDiv({cls:"beautiful-groups-lenses"});this.numericControl(lenses,{label:"Lens Opacity",value:this.plugin.settings.display.lensOpacity,resetValue:DEFAULT_DISPLAY.lensOpacity,min:0,max:1,step:.01,onChange:(value,final)=>{this.plugin.settings.display.lensOpacity=value;this.lensGeometryDirty=true;if(final)void this.plugin.persistData();this.changedFor("folder-lens")}});this.numericControl(lenses,{label:"Lens Radius",value:this.plugin.settings.display.lensRadius,resetValue:DEFAULT_DISPLAY.lensRadius,min:0,max:64,step:.01,onChange:(value,final)=>{this.plugin.settings.display.lensRadius=value;this.lensGeometryDirty=true;if(final)void this.plugin.persistData();this.changedFor("folder-lens")}});
-    const tree=body.createDiv({cls:"beautiful-groups-tree"}),groups=this.orderedGroups();for(const group of groups)this.renderGroupRow(tree,group);this.renderOtherGroupRow(tree);this.renderRootIndexRow(tree);
+    const tree=body.createDiv({cls:"beautiful-groups-tree"}),groups=this.orderedGroups();
+    const counts=new Map<string,number>(),lookup=groupLookup(groups);
+    let ungrouped=0;
+    for(const node of this.model.nodes){
+      const group=lookup(node.path).group;
+      if(group)counts.set(group.id,(counts.get(group.id)??0)+1);else ungrouped++;
+    }
+    for(const group of groups)this.renderGroupRow(tree,group,counts.get(group.id)??0);
+    this.renderOtherGroupRow(tree,ungrouped);this.renderRootIndexRow(tree);
     const footer=body.createDiv({cls:"beautiful-groups-footer"}),paletteRow=footer.createDiv({cls:"beautiful-palette-row"}),paletteNames=Object.keys(GROUP_PALETTES),theme=paletteRow.createEl("button",{cls:"beautiful-palette-theme",text:this.plugin.settings.groupPalette}),applyPalette=(index:number)=>{this.pushHistory();const name=paletteNames[(index+paletteNames.length)%paletteNames.length]!;this.plugin.settings.groupPalette=name;applyPaletteColors(this.plugin.settings.groups,name);this.plugin.settings.other.colorMode="palette";this.syncFallbackColor();theme.textContent=name;this.applyPresentationChanges();this.createPanels()};theme.onclick=()=>applyPalette(paletteNames.indexOf(this.plugin.settings.groupPalette)+1);paletteRow.createEl("button",{text:"←",attr:{"aria-label":"Previous group palette"}}).onclick=()=>applyPalette(paletteNames.indexOf(this.plugin.settings.groupPalette)-1);paletteRow.createEl("button",{text:"→",attr:{"aria-label":"Next group palette"}}).onclick=()=>applyPalette(paletteNames.indexOf(this.plugin.settings.groupPalette)+1);const actions=footer.createDiv({cls:"beautiful-group-actions"});actions.createEl("button",{text:"Analyze & auto group"}).onclick=()=>this.analyzeAndAutoGroup();this.addGroupsPresetControls(footer);
   })}
   private syncFallbackColor():void{const other=this.plugin.settings.other;if(other.colorMode==="palette")other.color=paletteFallbackColor(this.plugin.settings.groups,this.plugin.settings.groupPalette)}
   private makeManualGroup(path:string){const group={id:`manual:${Date.now()}`,root:path,color:"",icon:defaultGroupIcon(path),visible:true,origin:"manual" as const,order:this.plugin.settings.groups.length},groups=[...this.plugin.settings.groups,group];group.color=paletteGroupColor(groups,group,this.plugin.settings.groupPalette);return group}
-  private renderGroupRow(tree:HTMLElement,group:BeautifulGraphSettings["groups"][number]):void{const count=this.model.nodes.filter(n=>effectiveGroup(n.path,this.plugin.settings.groups)?.id===group.id).length,row=tree.createDiv({cls:"beautiful-group-row",attr:{"data-group-id":group.id,"data-group-path":group.root}});row.toggleClass("is-lens-active",this.activeLenses.has(group.root));row.style.setProperty("--group-color",group.color);const shown=row.createEl("input",{type:"checkbox",attr:{"aria-label":`${group.root}: ${count} nodes`}});shown.checked=group.visible;shown.onchange=()=>{this.pushHistory();group.visible=shown.checked;this.applyGroupChanges()};const swatch=row.createEl("button",{cls:"beautiful-group-swatch",attr:{"aria-label":`Change ${group.root} color`}});swatch.style.backgroundColor=group.color;const color=row.createEl("input",{type:"color",cls:"beautiful-group-color"});color.value=group.color;color.onpointerdown=()=>this.pushHistory();swatch.onclick=()=>color.click();color.oninput=()=>{group.color=color.value;row.style.setProperty("--group-color",group.color);swatch.style.backgroundColor=color.value;this.applyPresentationChanges()};const icon=row.createEl("input",{type:"text",cls:"beautiful-group-icon",value:group.icon||defaultGroupIcon(group.root),attr:{"aria-label":`${group.root} icon`}});this.bindIconEditor(icon,()=>group.icon,value=>group.icon=value,defaultGroupIcon(group.root));const name=row.createEl("button",{cls:"beautiful-group-name",attr:{"aria-label":`${group.root}: ${count} nodes`}}),nameText=name.createSpan({cls:"beautiful-group-name-text",text:this.groupDisplayName(group.root)});name.onclick=()=>this.toggleFolderLens(group.root);window.requestAnimationFrame(()=>this.updateGroupNameOverflow(name,nameText));const reset=row.createEl("button",{cls:"beautiful-group-color-reset",attr:{"aria-label":`Reset ${group.root} color to ${this.plugin.settings.groupPalette}`}});setIcon(reset,"rotate-ccw");reset.onclick=()=>{this.pushHistory();group.color=paletteGroupColor(this.plugin.settings.groups,group,this.plugin.settings.groupPalette);this.applyPresentationChanges();this.createPanels()};const remove=row.createEl("button",{cls:"beautiful-group-delete",text:"X",attr:{"aria-label":`Delete ${group.root} Group`}});remove.onclick=()=>{this.pushHistory();this.activeLenses.delete(group.root);this.plugin.settings.groups=this.plugin.settings.groups.filter(g=>g.id!==group.id);this.applyGroupChanges()}}
+  private renderGroupRow(tree:HTMLElement,group:BeautifulGraphSettings["groups"][number],count:number):void{const row=tree.createDiv({cls:"beautiful-group-row",attr:{"data-group-id":group.id,"data-group-path":group.root}});row.toggleClass("is-lens-active",this.activeLenses.has(group.root));row.style.setProperty("--group-color",group.color);const shown=row.createEl("input",{type:"checkbox",attr:{"aria-label":`${group.root}: ${count} nodes`}});shown.checked=group.visible;shown.onchange=()=>{this.pushHistory();group.visible=shown.checked;this.applyGroupChanges()};const swatch=row.createEl("button",{cls:"beautiful-group-swatch",attr:{"aria-label":`Change ${group.root} color`}});swatch.style.backgroundColor=group.color;const color=row.createEl("input",{type:"color",cls:"beautiful-group-color"});color.value=group.color;color.onpointerdown=()=>this.pushHistory();swatch.onclick=()=>color.click();color.oninput=()=>{group.color=color.value;row.style.setProperty("--group-color",group.color);swatch.style.backgroundColor=color.value;this.applyPresentationChanges()};const icon=row.createEl("input",{type:"text",cls:"beautiful-group-icon",value:group.icon||defaultGroupIcon(group.root),attr:{"aria-label":`${group.root} icon`}});this.bindIconEditor(icon,()=>group.icon,value=>group.icon=value,defaultGroupIcon(group.root));const name=row.createEl("button",{cls:"beautiful-group-name",attr:{"aria-label":`${group.root}: ${count} nodes`}}),nameText=name.createSpan({cls:"beautiful-group-name-text",text:this.groupDisplayName(group.root)});name.onclick=()=>this.toggleFolderLens(group.root);window.requestAnimationFrame(()=>this.updateGroupNameOverflow(name,nameText));const reset=row.createEl("button",{cls:"beautiful-group-color-reset",attr:{"aria-label":`Reset ${group.root} color to ${this.plugin.settings.groupPalette}`}});setIcon(reset,"rotate-ccw");reset.onclick=()=>{this.pushHistory();group.color=paletteGroupColor(this.plugin.settings.groups,group,this.plugin.settings.groupPalette);this.applyPresentationChanges();this.createPanels()};const remove=row.createEl("button",{cls:"beautiful-group-delete",text:"X",attr:{"aria-label":`Delete ${group.root} Group`}});remove.onclick=()=>{this.pushHistory();this.activeLenses.delete(group.root);this.removeFolderGroup(group.root);this.applyGroupChanges()}}
   private updateGroupNameOverflow(name:HTMLElement,text:HTMLElement):void{const distance=Math.max(0,text.scrollWidth-name.clientWidth+10);name.toggleClass("is-overflowing",distance>2);name.style.setProperty("--marquee-distance",`${distance}px`)}
-  private renderOtherGroupRow(tree:HTMLElement):void{this.syncFallbackColor();const group=this.plugin.settings.other,count=this.model.nodes.filter(n=>!effectiveGroup(n.path,this.plugin.settings.groups)).length,name=this.plugin.settings.groups.length?"Everything Else":"Everything",row=tree.createDiv({cls:"beautiful-group-row beautiful-group-other",attr:{"data-group-id":"other"}});row.style.setProperty("--group-color",group.color);const shown=row.createEl("input",{type:"checkbox",attr:{"aria-label":`${name}: ${count} Nodes`}});shown.checked=group.visible;shown.onchange=()=>{this.pushHistory();group.visible=shown.checked;this.plugin.settings.otherVisible=shown.checked;this.applyGroupChanges()};const swatch=row.createEl("button",{cls:"beautiful-group-swatch",attr:{"aria-label":`Change ${name} Color`}});swatch.style.backgroundColor=group.color;const color=row.createEl("input",{type:"color",cls:"beautiful-group-color"});color.value=group.color;color.onpointerdown=()=>this.pushHistory();swatch.onclick=()=>color.click();color.oninput=()=>{group.color=color.value;group.colorMode="custom";row.style.setProperty("--group-color",group.color);swatch.style.backgroundColor=color.value;this.applyPresentationChanges()};const icon=row.createEl("input",{type:"text",cls:"beautiful-group-icon",value:group.icon||"📂",attr:{"aria-label":`${name} Icon`}});this.bindIconEditor(icon,()=>group.icon,value=>group.icon=value,"📂");const nameEl=row.createSpan({cls:"beautiful-group-name",attr:{"aria-label":`${name}: ${count} Nodes`}});nameEl.createSpan({cls:"beautiful-group-name-text",text:name});const reset=row.createEl("button",{cls:"beautiful-group-color-reset",attr:{"aria-label":`Reset ${name} color to ${this.plugin.settings.groupPalette}`}});setIcon(reset,"rotate-ccw");reset.onclick=()=>{this.pushHistory();group.colorMode="palette";this.syncFallbackColor();this.applyPresentationChanges();this.createPanels()}}
+  private renderOtherGroupRow(tree:HTMLElement,count:number):void{this.syncFallbackColor();const group=this.plugin.settings.other,name=this.plugin.settings.groups.length?"Everything Else":"Everything",row=tree.createDiv({cls:"beautiful-group-row beautiful-group-other",attr:{"data-group-id":"other"}});row.style.setProperty("--group-color",group.color);const shown=row.createEl("input",{type:"checkbox",attr:{"aria-label":`${name}: ${count} Nodes`}});shown.checked=group.visible;shown.onchange=()=>{this.pushHistory();group.visible=shown.checked;this.plugin.settings.otherVisible=shown.checked;this.applyGroupChanges()};const swatch=row.createEl("button",{cls:"beautiful-group-swatch",attr:{"aria-label":`Change ${name} Color`}});swatch.style.backgroundColor=group.color;const color=row.createEl("input",{type:"color",cls:"beautiful-group-color"});color.value=group.color;color.onpointerdown=()=>this.pushHistory();swatch.onclick=()=>color.click();color.oninput=()=>{group.color=color.value;group.colorMode="custom";row.style.setProperty("--group-color",group.color);swatch.style.backgroundColor=color.value;this.applyPresentationChanges()};const icon=row.createEl("input",{type:"text",cls:"beautiful-group-icon",value:group.icon||"📂",attr:{"aria-label":`${name} Icon`}});this.bindIconEditor(icon,()=>group.icon,value=>group.icon=value,"📂");const nameEl=row.createSpan({cls:"beautiful-group-name",attr:{"aria-label":`${name}: ${count} Nodes`}});nameEl.createSpan({cls:"beautiful-group-name-text",text:name});const reset=row.createEl("button",{cls:"beautiful-group-color-reset",attr:{"aria-label":`Reset ${name} color to ${this.plugin.settings.groupPalette}`}});setIcon(reset,"rotate-ccw");reset.onclick=()=>{this.pushHistory();group.colorMode="palette";this.syncFallbackColor();this.applyPresentationChanges();this.createPanels()}}
   private renderRootIndexRow(tree:HTMLElement):void{const setting=this.plugin.settings.rootIndex,row=tree.createDiv({cls:"beautiful-group-row beautiful-root-index"}),toggle=row.createEl("button",{cls:`beautiful-root-toggle${setting.enabled?" is-on":""}`,attr:{"aria-label":"Toggle root index styling"}});toggle.onclick=()=>{this.pushHistory();setting.enabled=!setting.enabled;toggle.toggleClass("is-on",setting.enabled);this.applyPresentationChanges()};const swatch=row.createEl("button",{cls:"beautiful-group-swatch"});swatch.style.backgroundColor=setting.color;const color=row.createEl("input",{type:"color",cls:"beautiful-group-color"});color.value=setting.color;color.onpointerdown=()=>this.pushHistory();swatch.onclick=()=>color.click();color.oninput=()=>{setting.color=color.value;swatch.style.backgroundColor=color.value;this.applyPresentationChanges()};const icon=row.createEl("input",{type:"text",cls:"beautiful-group-icon",value:setting.icon||DEFAULT_ROOT_ICON});this.bindIconEditor(icon,()=>setting.icon,value=>setting.icon=value,DEFAULT_ROOT_ICON);row.createSpan({cls:"beautiful-group-name",text:"Root"});const linked=row.createEl("label",{cls:"beautiful-root-linked"}),linkedBox=linked.createEl("input",{type:"checkbox"});linkedBox.checked=setting.includeLinked;linked.createSpan({text:"Include Linked"});linkedBox.onchange=()=>{this.pushHistory();setting.includeLinked=linkedBox.checked;this.applyPresentationChanges()}}
   private addGroupsPresetControls(body:HTMLElement):void {
     const settings=this.plugin.settings;
     this.createPresetControls(body,"Groups",settings.groupPresets,
-      ()=>({groups:settings.groups,other:settings.other,rootIndex:settings.rootIndex,paletteId:settings.groupPalette,lensOpacity:settings.display.lensOpacity,lensRadius:settings.display.lensRadius}),
+      ()=>({groups:settings.groups,automaticGroups:settings.automaticGroups,excludedRoots:settings.excludedRoots,other:settings.other,rootIndex:settings.rootIndex,paletteId:settings.groupPalette,lensOpacity:settings.display.lensOpacity,lensRadius:settings.display.lensRadius}),
       preset=>{
         settings.groups=preset.groups;
+        settings.automaticGroups=preset.automaticGroups??false;
+        settings.excludedRoots=preset.excludedRoots??[];
         settings.other=preset.other;
         settings.rootIndex={...settings.rootIndex,...preset.rootIndex};
         settings.otherVisible=preset.other.visible;
@@ -2177,6 +2451,7 @@ export class BeautifulGraphView extends ItemView {
   }
   private applyPresentationChanges(syncCollision=true):void{applyDerivedNodePresentation(this.model.nodes,this.model.edges,this.plugin.settings);this.minRadius=Math.min(...this.model.nodes.map(node=>node.radius));this.maxRadius=Math.max(...this.model.nodes.map(node=>node.radius));for(const node of this.model.nodes){if(this.hasPermanentLabel(node))this.ensureLabel(node);const view=this.views.get(node.id);if(view?.icon)view.icon.texture=this.iconTexture(node.icon);if(view)this.drawLabelBackground(view);}const collisionRadiusChanged=syncCollision&&this.syncCollisionWeights();this.lensGeometryDirty=true;this.labelLayoutDirty=true;void this.plugin.persistData();this.changedFor("node-presentation",{collisionRadiusChanged})}
   private applyGroupChanges():void {
+    this.visibilityLookup=undefined;
     this.syncFallbackColor();
     this.plugin.settings.otherVisible = this.plugin.settings.other.visible;
     const before = activeNodeIds(this.model.nodes);
@@ -2188,8 +2463,25 @@ export class BeautifulGraphView extends ItemView {
     this.changedFor("auto-group",{topologyChanged});
     this.scheduleFraming(true);
   }
-  private analyzeAndAutoGroup():void{const started=performance.now(),before=this.plugin.settings.groups.map(g=>`${g.origin}:${g.root}`).join("\n"),result=analyzeAutoGroups(this.model.nodes,this.model.edges,this.plugin.settings.groups,this.plugin.settings.groupPalette);this.pushHistory();this.plugin.settings.groups=result.groups;this.activeLenses=new Set([...this.activeLenses].filter(path=>result.groups.some(g=>g.root===path)));this.applyGroupChanges();const elapsed=Math.round(performance.now()-started),after=result.groups.map(g=>`${g.origin}:${g.root}`).join("\n");new Notice(before===after?`No group changes needed (${elapsed} ms).`:`Groups: ${result.added} added, ${result.retained} retained, ${result.removed} removed, ${result.covered} nodes covered (${elapsed} ms).`)}
-  private deleteAllGroups():void{const key="delete-all-groups",now=Date.now();if((this.presetOverwriteArmed.get(key)??0)<now){this.presetOverwriteArmed.set(key,now+5000);new Notice("Click delete all groups again within 5 seconds to confirm.");return}this.presetOverwriteArmed.delete(key);this.pushHistory();this.plugin.settings.groups=[];this.activeLenses.clear();this.applyGroupChanges();new Notice("All groups deleted. Nodes now use everything styling.")}
+  private removeFolderGroup(root:string):void{
+    const settings=this.plugin.settings;
+    settings.groups=settings.groups.filter(group=>group.root!==root);
+    if(!root.includes("/")&&settings.automaticGroups)
+      settings.excludedRoots=[...new Set([...(settings.excludedRoots??[]),root])];
+  }
+  private analyzeAndAutoGroup():void{
+    const settings=this.plugin.settings;
+    const result=inventoryGroups(this.model.inventory?.keys()??this.model.nodes.map(n=>n.path),settings,true);
+    this.pushHistory();
+    settings.automaticGroups=true;
+    settings.excludedRoots=[];
+    settings.groups=result.groups;
+    const roots=new Set(result.groups.map(group=>group.root));
+    this.activeLenses=new Set([...this.activeLenses].filter(path=>roots.has(path)));
+    this.applyGroupChanges();
+    new Notice(`Groups refreshed: ${result.added} added, ${result.retained} retained, ${result.removed} removed.`);
+  }
+  private deleteAllGroups():void{const key="delete-all-groups",now=Date.now();if((this.presetOverwriteArmed.get(key)??0)<now){this.presetOverwriteArmed.set(key,now+5000);new Notice("Click delete all groups again within 5 seconds to confirm.");return}this.presetOverwriteArmed.delete(key);this.pushHistory();this.plugin.settings.groups=[];this.plugin.settings.automaticGroups=false;this.plugin.settings.excludedRoots=[];this.activeLenses.clear();this.applyGroupChanges();new Notice("All groups deleted. Nodes now use everything styling.")}
   private createForcesPanel():void {this.createPanel("forces","Forces",body=>{
     type ForceKey=keyof BeautifulGraphSettings["forces"];
     const handles=new Map<ForceKey,NumericControlHandle>(),add=(host:HTMLElement,key:ForceKey,label:string,min:number,max:number,step:number)=>handles.set(key,this.numericControl(host,{label,value:this.plugin.settings.forces[key]??1,resetValue:DEFAULT_FORCES[key]??1,min,max,step,onChange:(value,final)=>{this.plugin.settings.forces[key]=value;this.labelLayoutDirty=true;if(final)void this.plugin.persistData();if(key==="drift")this.syncPersistentMotion();else this.updateForces()}}));
@@ -2200,6 +2492,25 @@ export class BeautifulGraphView extends ItemView {
     const reset=body.createEl("button",{cls:"beautiful-panel-reset",text:"Reset forces"});reset.onclick=()=>{this.pushHistory();const previous=this.plugin.settings.forces;this.plugin.settings.forces={...DEFAULT_FORCES};sync();void this.plugin.persistData();this.updateForces(previous)};this.addPresetControls(body,"forces",sync);
   })}
   private createDisplayPanel():void {this.createPanel("display","Display",body=>{
+    body.createDiv({text:"File types"});
+    const types=scopeTypes(this.model.inventory??new Map<string,string>(),this.folderScope);
+    const row=body.createDiv({cls:"beautiful-group-shortcuts beautiful-file-types",attr:{role:"group","aria-label":"File types"}});
+    if(!types.length)row.createSpan({text:"No supported files in this folder"});
+    for(const type of types){
+      const display=this.plugin.settings.display;
+      const button=row.createEl("button",{type:"button",cls:"beautiful-group-shortcut",text:type.toUpperCase(),
+        attr:{"aria-label":"Show ."+type+" files","aria-pressed":String(display.fileTypes.includes(type))}});
+      if(type.length>4)button.setAttribute("data-long","");
+      button.onclick=()=>{
+        this.pushHistory();
+        const enabled=new Set(display.fileTypes);
+        if(enabled.has(type))enabled.delete(type);else enabled.add(type);
+        display.fileTypes=[...enabled];
+        button.setAttribute("aria-pressed",String(enabled.has(type)));
+        this.scheduleModelRefresh();
+        void this.plugin.persistData();
+      };
+    }
     type DisplayKey="labelThreshold"|"nodeSize"|"linkThickness"|"glow"|"glowSize"|LabelDisplayKey;
     const controls=new Map<DisplayKey,()=>void>();
     const add=(key:DisplayKey,label:string,min:number,max:number|(()=>number),step:number,percentage=false)=>{
@@ -2217,7 +2528,7 @@ export class BeautifulGraphView extends ItemView {
       }});
       controls.set(key,()=>handle.setValue(shown()));
     };
-    add("labelThreshold","Label Threshold",0,MAX_LABEL_THRESHOLD,1);add("nodeSize","Node Size",0,16,.01);add("linkThickness","Link Size",0,32,.01);add("glow","Glow",0,4,.01);add("glowSize","Glow Size",0,12,.01);
+    add("labelThreshold","Label Threshold",0,MAX_LABEL_THRESHOLD,1);add("nodeSize","Node Size ×",0,5,.01);add("linkThickness","Link Size",0,32,.01);add("glow","Glow",0,4,.01);add("glowSize","Glow Size",0,12,.01);
     for(const key of LABEL_DISPLAY_KEYS){
       const {label,min,max}=LABEL_DISPLAY_CONTROLS[key];
       add(key,label,min*100,max*100,1,true);
@@ -2225,7 +2536,7 @@ export class BeautifulGraphView extends ItemView {
     const sibling=this.toggle(body,"Show Sibling Links",this.plugin.settings.display.showSiblingLinks,v=>{this.plugin.settings.display.showSiblingLinks=v;void this.plugin.persistData();this.changedFor("link-presentation")});
     const orphans=this.toggle(body,"Show Orphans",this.plugin.settings.display.showOrphans,v=>{this.plugin.settings.display.showOrphans=v;this.applyGroupChanges()});
     const sync=()=>{for(const control of controls.values())control();sibling.checked=this.plugin.settings.display.showSiblingLinks;orphans.checked=this.plugin.settings.display.showOrphans};
-    const reset=body.createEl("button",{cls:"beautiful-panel-reset",text:"Reset display"});reset.onclick=()=>{this.pushHistory();this.plugin.settings.display={...DEFAULT_DISPLAY};sync();this.updateNodeScale(true);void this.plugin.persistData();this.applyGroupChanges();this.renderGraph()};this.addPresetControls(body,"display",sync);
+    const reset=body.createEl("button",{cls:"beautiful-panel-reset",text:"Reset display"});reset.onclick=()=>{this.pushHistory();this.plugin.settings.display=normalizeDisplay(undefined);this.scheduleModelRefresh();sync();this.updateNodeScale(true);void this.plugin.persistData();this.applyGroupChanges();this.renderGraph()};this.addPresetControls(body,"display",sync);
   })}
   private createAmbiencePanel():void {this.createPanel("ambience","Ambience",body=>{
     type AmbienceKey=Exclude<keyof BeautifulGraphSettings["ambience"],"colorReference">;
@@ -2320,6 +2631,7 @@ export class BeautifulGraphView extends ItemView {
     if(hint&&ambienceAnchor){
       const rect=ambienceAnchor.getBoundingClientRect();
       const bottom=!groups&&!ambience&&shortcuts&&!shortcuts.hidden?shortcuts.getBoundingClientRect().bottom:rect.bottom;
+      hint.style.width=Math.max(0,Math.min(210,pane.width-16))+"px";
       place(hint,rect,bottom);
     }
   }
@@ -2409,7 +2721,7 @@ export class BeautifulGraphView extends ItemView {
       });
     }else if(kind==="display"){
       this.createPresetControls(body,"Display",settings.displayPresets,()=>settings.display,preset=>{
-        settings.display=normalizeDisplay(preset);
+        settings.display=normalizeDisplay(preset);this.scheduleModelRefresh();
         this.updateNodeScale(true);
         this.renderGraph();
         sync();
@@ -2495,7 +2807,7 @@ export class BeautifulGraphView extends ItemView {
       new Notice(`${panel} preset “${name}” deleted.`);
     };
   }
-  private moveNodeDrag(event:PointerEvent):void{const bounds=this.nodeDragBounds,node=this.dragged,state=this.dragState;if(!bounds||!node||!state)return;const disposition=dragPointerDisposition(state.pointerId,event.pointerId,event.buttons);if(disposition==="foreign")return;this.dragButtons=event.buttons;if(disposition==="release"){this.releaseNode(event.pointerId);return}const moved=moveDrag(state,{x:event.clientX,y:event.clientY},bounds,{scale:this.scale,x:this.offset.x,y:this.offset.y}),started=startsPhysicsDrag(state.moved,moved.state.moved);this.dragState=moved.state;if(!moved.state.moved)return;if(this.search)this.searchChangedLayout=true;this.physicsFrozen=false;if(!this.worker){node.x=moved.position.x;node.y=moved.position.y}if(started)this.worker?.postMessage({type:"dragStart",version:WORKER_PROTOCOL_VERSION,id:node.id,...moved.position});this.pendingDrag={id:node.id,...moved.position};if(!this.dragFrame)this.dragFrame=window.requestAnimationFrame(()=>{this.dragFrame=0;if(this.pendingDrag)this.worker?.postMessage({type:"dragMove",version:WORKER_PROTOCOL_VERSION,...this.pendingDrag});this.pendingDrag=undefined});this.hovered=node;this.focusTarget=1;this.queueRender()}
+  private moveNodeDrag(event:PointerEvent):void{const bounds=this.nodeDragBounds,node=this.dragged,state=this.dragState;if(!bounds||!node||!state)return;const disposition=dragPointerDisposition(state.pointerId,event.pointerId,event.buttons);if(disposition==="foreign")return;this.dragButtons=event.buttons;if(disposition==="release"){this.releaseNode(event.pointerId,false,event.timeStamp);return}const moved=moveDrag(state,{x:event.clientX,y:event.clientY},bounds,{scale:this.scale,x:this.offset.x,y:this.offset.y}),started=startsPhysicsDrag(state.moved,moved.state.moved);this.dragState=moved.state;if(!moved.state.moved)return;if(this.search)this.searchChangedLayout=true;this.physicsFrozen=false;if(!this.worker){node.x=moved.position.x;node.y=moved.position.y}if(started)this.worker?.postMessage({type:"dragStart",version:WORKER_PROTOCOL_VERSION,id:node.id,...moved.position});this.pendingDrag={id:node.id,...moved.position};if(!this.dragFrame)this.dragFrame=window.requestAnimationFrame(()=>{this.dragFrame=0;if(this.pendingDrag)this.worker?.postMessage({type:"dragMove",version:WORKER_PROTOCOL_VERSION,...this.pendingDrag});this.pendingDrag=undefined});this.hovered=node;this.focusTarget=1;this.queueRender()}
   private applyShapeSelection(points: readonly SelectionPoint[], additive: boolean): void {
     const selected = additive ? new Set(this.selectedFocusIds) : new Set<string>();
     for (const { node, surface } of this.views.values()) {
@@ -2577,7 +2889,8 @@ export class BeautifulGraphView extends ItemView {
         this.movingSelection = false;
         this.syncPersistentMotion();
       }
-      if (!event) return;
+      if (!event) {this.nodeClickState=undefined;return}
+      if(current.ctrl||current.button!==0)this.nodeClickState=undefined;
       const { node } = current;
       if (current.moved) {
         this.nodeClickState = undefined;
@@ -2603,7 +2916,7 @@ export class BeautifulGraphView extends ItemView {
         } else if (current.ctrl) {
           this.openNodeInTab(node);
         } else {
-          const click = registerNodeClick(this.nodeClickState, node.id, performance.now(), false);
+          const click = registerNodeClick(this.nodeClickState, node.id, event.timeStamp, false);
           this.nodeClickState = click.next;
           if (click.doubleClick) this.openNode(node);
           else this.pinFocus(node, current.additive);
@@ -2623,7 +2936,7 @@ export class BeautifulGraphView extends ItemView {
       origin = { x: bounds.left, y: bounds.top };
       const start = point(event);
       gesture = { id: event.pointerId, button: event.button, start, last: start, points: [start], moved: false,
-        node: pressed?.pointerId === event.pointerId ? pressed.node : undefined, ctrl: event.ctrlKey, additive: event.shiftKey };
+        node: pressed?.pointerId === event.pointerId ? pressed.node : event.button===0?this.nearbyHoveredNode(start.x,start.y):undefined, ctrl: event.ctrlKey, additive: event.shiftKey };
       this.cancelHoverIntent();
       this.clearHoverImmediate();
       host.setPointerCapture(event.pointerId);
@@ -2645,7 +2958,7 @@ export class BeautifulGraphView extends ItemView {
         update(event, gesture);
         finish(event);
       }
-      if (event.button === 0) this.releaseNode(event.pointerId);
+      if (event.button === 0) this.releaseNode(event.pointerId,false,event.timeStamp);
     };
     host.onpointercancel = event => {
       if (gesture?.id === event.pointerId) finish();
@@ -2653,7 +2966,7 @@ export class BeautifulGraphView extends ItemView {
     };
     host.onlostpointercapture = event => { if (gesture?.id === event.pointerId) finish(); };
     host.onpointerleave = () => { if (!this.dragged && !gesture) { this.cancelHoverIntent(); this.clearHover(); } };
-    host.onwheel=e=>{if(gesture){e.preventDefault();return}if(this.isPointerOccluded(e.clientX,e.clientY))return;e.preventDefault();this.takeManualCamera();this.focusSearchSoon();this.clearHoverImmediate();this.lastZoomInputAt=performance.now();this.zoomTailLayoutComplete=false;this.labelLayoutDirty=true;const rect=host.getBoundingClientRect(),px=e.clientX-rect.left,py=e.clientY-rect.top,target=Math.max(.08,Math.min(5,(this.zoomTarget?.scale??this.scale)*Math.exp(-e.deltaY*.001)));const base=this.zoomTarget??{scale:this.scale,x:this.offset.x,y:this.offset.y},gx=(px-base.x)/base.scale,gy=(py-base.y)/base.scale;this.moveCamera({scale:target,x:px-gx*target,y:py-gy*target},"manual");this.dustWheelPivot={x:px,y:py}};
+    host.onwheel=e=>{if(gesture){e.preventDefault();return}if(this.isPointerOccluded(e.clientX,e.clientY))return;e.preventDefault();this.takeManualCamera();this.focusSearchSoon();this.clearHoverImmediate();this.lastZoomInputAt=performance.now();this.zoomTailLayoutComplete=false;this.labelLayoutDirty=true;const rect=host.getBoundingClientRect(),px=e.clientX-rect.left,py=e.clientY-rect.top,target=Math.max(MIN_GRAPH_SCALE,Math.min(5,(this.zoomTarget?.scale??this.scale)*Math.exp(-e.deltaY*.001)));const base=this.zoomTarget??{scale:this.scale,x:this.offset.x,y:this.offset.y},gx=(px-base.x)/base.scale,gy=(py-base.y)/base.scale;this.moveCamera({scale:target,x:px-gx*target,y:py-gy*target},"manual");this.dustWheelPivot={x:px,y:py}};
   }
   private startupCameraTarget():{scale:number;x:number;y:number}|undefined{const bounds=this.visibleBounds();if(!bounds)return;const center=viewportCenter(this.cameraViewport());return{scale:this.scale,x:center.x-(bounds.minX+bounds.maxX)/2*this.scale,y:center.y-(bounds.minY+bounds.maxY)/2*this.scale}}
   private startupCameraResidual():number{const target=this.startupCameraTarget();return target?Math.hypot(target.x-this.offset.x,target.y-this.offset.y):0}
@@ -2747,6 +3060,7 @@ export class BeautifulGraphView extends ItemView {
       if(this.search&&this.searchTimer===undefined)void this.applySearch(this.search);
     }
     if(JSON.stringify(previous.pinnedLabelPaths)!==JSON.stringify(this.plugin.settings.pinnedLabelPaths))this.refreshPinnedLabels();
+    if(JSON.stringify(previous.display.fileTypes)!==JSON.stringify(display.fileTypes))this.scheduleModelRefresh();
     if(groupChanged||orphanChanged)this.applyGroupChanges();else this.createPanels();
     if(forceChanged)this.updateForces(previous.forces);
     if(ambienceChanged)this.ambientDust?.settingsChanged();
@@ -2754,7 +3068,7 @@ export class BeautifulGraphView extends ItemView {
   }
   private syncCollisionWeights():boolean {
     if(!this.worker)return false;
-    const changed=changedCollisionWeights(this.model.nodes,this.plugin.settings.display.nodeSize,this.workerCollisionRadii,node=>this.collisionNodeRadius(node));
+    const changed=changedCollisionWeights(this.model.nodes,this.radiusMultiplier,this.workerCollisionRadii,node=>this.collisionNodeRadius(node));
     if(!changed)return false;
     this.workerCollisionRadii=changed.snapshot;
     for(const weight of changed.weights)weight.degree=this.workerDegrees.get(weight.id)??weight.degree;
@@ -2776,13 +3090,19 @@ export class BeautifulGraphView extends ItemView {
     });
   }
 
-  private scheduleModelRefresh():void {
+  private scheduleModelRefresh(delay=120):void {
     if(this.closed)return;if(this.startupPhase!=="complete"&&this.startupPhase!=="degraded"&&!(this.startupPhase==="settling"&&this.worker)){if(this.startupPhase==="building"||this.startupPhase==="prepared"||this.startupPhase==="settling")this.pendingModelRefresh=true;return}
     if(this.modelRefreshTimer)window.clearTimeout(this.modelRefreshTimer);
     this.modelRefreshTimer=window.setTimeout(()=>{
       this.modelRefreshTimer=undefined;
       if(this.closed||this.startupPhase!=="complete"&&this.startupPhase!=="degraded"&&this.startupPhase!=="settling")return;
-      const next=buildGraphModel(this.app,this.plugin.settings),sameTopology=sameWorkerTopology(this.model.nodes,this.model.edges,next.nodes,next.edges,true);
+      if(!this.metadataAvailable()){this.scheduleModelRefresh(500);return}
+      const next=buildGraphModel(this.app,this.plugin.settings,()=>void this.plugin.persistData()),sameTopology=sameWorkerTopology(this.model.nodes,this.model.edges,next.nodes,next.edges,true);
+      this.model.inventory=next.inventory;
+      if(this.folderScope&&!this.app.vault.getFolderByPath(this.folderScope)){
+        this.folderScope="";
+        this.scopeHistory=[];
+      }
       if(sameTopology){
         const fresh=new Map(next.nodes.map(node=>[node.id,node]));
         for(const node of this.model.nodes){
@@ -2795,15 +3115,17 @@ export class BeautifulGraphView extends ItemView {
           if(view?.icon)view.icon.texture=this.iconTexture(node.icon);
         }
         this.model.edges=next.edges;
-        for(const edge of next.edges)this.edgeIndex.set(this.edgeKey(edge.source,edge.target),edge);
+        for(const edge of next.edges)this.indexRenderedEdge(this.edgeKey(edge.source,edge.target),edge);
         this.minRadius=Math.min(...this.model.nodes.map(node=>node.radius));
         this.maxRadius=Math.max(...this.model.nodes.map(node=>node.radius));
         if(this.search){this.refreshNodeSizing();this.syncCollisionWeights();}
         this.renderGraph();
       }
       else{this.startupMetrics.topologyRebuilds++;this.reconcileTopology(next);this.scheduleFraming(false)}
-      this.refreshScopeVisibility();this.createPanels();this.updateBreadcrumb();this.updateGraphCount();
-    },120);
+      const focused=this.contentEl.querySelector<HTMLElement>(".beautiful-file-types button:focus")?.textContent;
+      this.refreshScopeVisibility();this.createPanels();
+      if(focused)Array.from(this.contentEl.querySelectorAll<HTMLButtonElement>(".beautiful-file-types button")).find(button=>button.textContent===focused)?.focus();this.updateBreadcrumb();this.updateGraphCount();
+    },delay);
   }
   private reconcileTopology(next:GraphModel):void{
     const visibleBefore = activeNodeIds(this.model.nodes);
@@ -2811,15 +3133,28 @@ export class BeautifulGraphView extends ItemView {
     for(const id of reconciliation.removedIds){const view=this.views.get(id);if(view)this.destroyNodeView(view);this.views.delete(id);this.visibility.delete(id);this.visibilityTransitions.delete(id);this.searchOrigin?.delete(id);this.searchRoles.delete(id);this.fadingRoles.delete(id);this.searchMatches.delete(id);this.pendingLabels.delete(id);this.animatingLabelReveals.delete(id);this.labelOffsets.delete(id);this.labelLayoutTargets.delete(id);this.labelDirections.delete(id);this.labelMotion.delete(id)}
     for(const node of reconciliation.nodes){node.visible=this.search?visibleBefore.has(node.id):this.nodeDisplayAllowed(node);const view=this.views.get(node.id);if(view){view.node=node;this.syncNodeLabel(view);if(view.icon)view.icon.texture=this.iconTexture(node.icon)}}
     for(const node of reconciliation.added)this.visibility.set(node.id,node.visible?1:0);
-    this.model={nodes:reconciliation.nodes,edges:next.edges};this.nodeIndex=new Map(this.model.nodes.map(node=>[node.id,node]));const wantedEdges=new Set(this.model.edges.map(edge=>this.edgeKey(edge.source,edge.target)));for(const [key,view] of this.edgeViews)if(!wantedEdges.has(key)){this.destroyEdgeView(view);this.edgeViews.delete(key)}this.minRadius=Math.min(...this.model.nodes.map(node=>node.radius));this.maxRadius=Math.max(...this.model.nodes.map(node=>node.radius));this.admissionOrder=undefined;this.admissionCursor=0;this.rebuildAdjacency();this.admitEdgeViews();this.refreshNodeSizing();this.startActiveWorker(true);this.renderGraph();
+    this.model={inventory:next.inventory,nodes:reconciliation.nodes,edges:next.edges};this.nodeIndex=new Map(this.model.nodes.map(node=>[node.id,node]));const wantedEdges=new Set(this.model.edges.map(edge=>this.edgeKey(edge.source,edge.target)));for(const [key,view] of this.edgeViews)if(!wantedEdges.has(key)){this.destroyEdgeView(view);this.edgeViews.delete(key)}this.minRadius=Math.min(...this.model.nodes.map(node=>node.radius));this.maxRadius=Math.max(...this.model.nodes.map(node=>node.radius));this.admissionOrder=undefined;this.admissionCursor=0;this.rebuildAdjacency();this.admitEdgeViews();this.setFocusLayers();this.refreshNodeSizing();this.startActiveWorker(true);this.renderGraph();
   }
   private destroyNodeView(view:NodeView):void{for(const child of [view.glow,view.glowCore,view.surface,view.icon,view.label,view.labelBg,view.leader])child?.destroy()}
+  // A moving, sub-pixel target may leave the pointer between hover and press.
+  // Only bridge a small gap on the highlighted node when Pixi hit nothing.
+  private nearbyHoveredNode(x:number,y:number):GraphNode|undefined{
+    const node=this.hovered;
+    if(!node?.visible||this.focusPinned&&!this.selectedFocusIds.has(node.id))return;
+    const view=this.views.get(node.id);
+    if(!view?.surface.visible||view.surface.alpha<=.01)return;
+    const dx=x-this.offset.x-view.surface.position.x*this.scale;
+    const dy=y-this.offset.y-view.surface.position.y*this.scale;
+    const radius=paintedNodeRadius(view.renderedRadius??0)*this.scale;
+    return radius<5&&dx*dx+dy*dy<=(radius+2)**2?node:undefined;
+  }
+
   private beginNodeDrag(node:GraphNode,pointerId:number,clientX:number,clientY:number,additive:boolean):void {const host=this.canvasHost;if(!host)return;this.takeManualCamera();this.cancelHoverIntent();this.pendingFocusAdditive=additive;this.dragged=node;this.dragButtons=1;this.nodeDragBounds=host.getBoundingClientRect();this.dragState=beginDrag(pointerId,{x:clientX,y:clientY},node,this.nodeDragBounds,{scale:this.scale,x:this.offset.x,y:this.offset.y});this.ensureLabel(node);this.hovered=node;this.setFocusLayers();this.renderGraph();this.animateFocus(1);try{host.setPointerCapture(pointerId)}catch{/** Window fallbacks retain ownership when capture is unavailable. */}this.restoreSearchFocus({leaveEditor:true})}
-  private releaseNode(pointerId?:number,cancelled=false):void {if(!this.dragged||pointerId!==undefined&&this.dragState?.pointerId!==pointerId)return;const node=this.dragged,moved=this.dragState?.moved===true,captured=this.dragState?.pointerId,host=this.canvasHost,additive=this.pendingFocusAdditive;this.pendingFocusAdditive=false;if(this.dragFrame){window.cancelAnimationFrame(this.dragFrame);this.dragFrame=0}if(endsPhysicsDrag(moved)){if(this.pendingDrag)this.worker?.postMessage({type:"dragMove",version:WORKER_PROTOCOL_VERSION,...this.pendingDrag});this.worker?.postMessage({type:"dragEnd",version:WORKER_PROTOCOL_VERSION,id:node.id})}this.pendingDrag=undefined;this.dragged=undefined;this.dragState=undefined;this.nodeDragBounds=undefined;this.dragButtons=0;if(captured!==undefined&&host?.hasPointerCapture(captured))host.releasePointerCapture(captured);if(moved){this.lastLabelLayout=0;this.labelLayoutDirty=true;}const now=performance.now(),click=registerNodeClick(this.nodeClickState,node.id,now,moved);this.nodeClickState=click.next;if(cancelled){this.nodeClickState=undefined;this.clearHoverImmediate();return}if(click.doubleClick){this.openNode(node);return}this.focusSearchSoon();this.pinFocus(node,moved?false:additive)}
+  private releaseNode(pointerId?:number,cancelled=false,inputTime=performance.now()):void {if(!this.dragged||pointerId!==undefined&&this.dragState?.pointerId!==pointerId)return;const node=this.dragged,moved=this.dragState?.moved===true,captured=this.dragState?.pointerId,host=this.canvasHost,additive=this.pendingFocusAdditive;this.pendingFocusAdditive=false;if(this.dragFrame){window.cancelAnimationFrame(this.dragFrame);this.dragFrame=0}if(endsPhysicsDrag(moved)){if(this.pendingDrag)this.worker?.postMessage({type:"dragMove",version:WORKER_PROTOCOL_VERSION,...this.pendingDrag});this.worker?.postMessage({type:"dragEnd",version:WORKER_PROTOCOL_VERSION,id:node.id})}this.pendingDrag=undefined;this.dragged=undefined;this.dragState=undefined;this.nodeDragBounds=undefined;this.dragButtons=0;if(captured!==undefined&&host?.hasPointerCapture(captured))host.releasePointerCapture(captured);if(moved){this.lastLabelLayout=0;this.labelLayoutDirty=true;}const click=registerNodeClick(this.nodeClickState,node.id,inputTime,moved);this.nodeClickState=click.next;if(cancelled){this.nodeClickState=undefined;this.clearHoverImmediate();return}if(click.doubleClick){this.openNode(node);return}this.focusSearchSoon();this.pinFocus(node,moved?false:additive)}
   private cameraViewport():CameraViewport {const width=this.contentEl.clientWidth,height=this.contentEl.clientHeight,toolbar=this.contentEl.querySelector<HTMLElement>(".beautiful-graph-toolbar");if(!toolbar)return{width,height};const contentRect=this.contentEl.getBoundingClientRect(),toolbarRect=toolbar.getBoundingClientRect(),insetBottom=Math.max(0,Math.min(height,contentRect.bottom-toolbarRect.top));return{width,height,insetBottom}}
   private syncRendererViewport():void {const pixi=this.pixi;if(!pixi)return;const width=Math.max(1,this.contentEl.clientWidth),height=Math.max(1,this.contentEl.clientHeight);if(pixi.screen.width!==width||pixi.screen.height!==height||pixi.renderer.resolution!==this.rasterResolution.canvas)pixi.renderer.resize(width,height,this.rasterResolution.canvas);Object.assign(pixi.canvas.style,{display:"block",width:`${width}px`,height:`${height}px`});this.scene.filterArea=pixi.screen}
   private baseNodeRadius(node: Pick<GraphNode, "radius">): number {
-    return worldNodeRadius(node.radius, this.plugin.settings.display.nodeSize, this.minRadius, false);
+    return worldNodeRadius(node.radius, this.radiusMultiplier, this.minRadius, false);
   }
 
   private presentedRole(id: string): SearchRole | undefined {
@@ -2832,6 +3167,7 @@ export class BeautifulGraphView extends ItemView {
 
   private refreshNodeSizing(rolesChanged=false,eligible?:readonly GraphNode[]):void {
     const previousSizes=this.searchConnectionSizes;
+    if(!this.search)this.overviewSize=overviewSizing(this.model.nodes,this.lastViewport??this.cameraViewport());
     const connections=this.search?measureNodeConnections(activeNodeIds(this.model.nodes),this.model.edges):undefined;
     this.searchConnectionSizes=connections?new Map():undefined;
     let sizesChanged=!!previousSizes!==!!connections||previousSizes?.size!==connections?.size;
@@ -2862,7 +3198,7 @@ export class BeautifulGraphView extends ItemView {
     const priorMax=this.visibleRadiusRange?.max;
     this.visibleRadiusRange=density>0&&max>0?{min,max,density}:undefined;
     const overview=this.search?(eligible??this.model.nodes.filter(node=>this.nodeDisplayAllowed(node))):undefined;
-    const overviewPeak=overview?.reduce((peak,node)=>Math.max(peak,node.baseRadius??node.radius),0)??0;
+    const overviewPeak=overview?.reduce((peak,node)=>node.alwaysLabel?peak:Math.max(peak,node.baseRadius??node.radius),0)??0;
     const fittedScale=searchNodeSizeMultiplier(visiblePeak,overviewPeak);
     const fittedLift=sparseSearchRadiusLift(connections?.size??0,overview?.length??0);
     if(!this.searchPreview){
@@ -2872,6 +3208,7 @@ export class BeautifulGraphView extends ItemView {
     const scale=this.searchPreview?Math.min(this.confirmedSearchNodeScale??1,fittedScale):fittedScale;
     const lift=this.searchPreview?Math.min(this.confirmedSearchRadiusLift??0,fittedLift):fittedLift;
     const peak=visiblePeak*scale;
+    this.ordinaryPeak=this.search?peak:max;
     sizesChanged ||= anchor!==this.searchSizeAnchor||peak!==this.searchPeakRadius||lift!==this.searchRadiusLift;
     this.searchSizeAnchor=anchor;
     this.searchPeakRadius=peak;
@@ -2895,11 +3232,10 @@ export class BeautifulGraphView extends ItemView {
   private nodeWorldRadius(node:Pick<GraphNode,"id"|"radius">&Partial<Pick<GraphNode,"alwaysLabel">>):number {
     const role=this.presentedRole(node.id);
     const range=this.search?undefined:this.visibleRadiusRange;
-    const size=this.plugin.settings.display.nodeSize;
+    const size=this.radiusMultiplier;
     const connection=this.searchConnectionSizes?.get(node.id);
-    const radius=node.alwaysLabel&&range&&role!=="context"
-      ? worldNodeRadius(range.max,size,this.minRadius,false,range)*GROUP_INDEX_SIZE_MULTIPLIER
-      : worldNodeRadius(node.alwaysLabel?node.radius:connection?.radius??node.radius,size,this.minRadius,role==="context",range);
+    const natural=node.alwaysLabel?(this.ordinaryPeak||node.radius):(connection?.radius??node.radius);
+    const radius=worldNodeRadius(natural,size,this.minRadius,role==="context",range);
     if(this.search&&role==="match"&&!node.alwaysLabel){
       const scale=this.searchNodeScale??1;
       const isolatedPeer=connection?.degree===0&&node.id!==this.searchSizeAnchor;
@@ -2907,7 +3243,7 @@ export class BeautifulGraphView extends ItemView {
       const gap=Math.max(0,(this.searchPeakRadius??0)*size-scaled);
       return (scaled+gap*(this.searchRadiusLift??0))*this.logicalNodeScale;
     }
-    return radius*this.logicalNodeScale;
+    return (this.search||!this.overviewSize?radius:overviewRadius(radius,this.overviewSize,size))*this.logicalNodeScale;
   }
 
   private visibleBounds():GraphBounds|undefined {
@@ -3055,6 +3391,9 @@ export class BeautifulGraphView extends ItemView {
     const rasterChanged=resolution.canvas!==this.rasterResolution.canvas||resolution.text!==this.rasterResolution.text;
     if(!geometryChanged&&!rasterChanged)return;
     this.lastViewport=viewport;
+    if(geometryChanged&&!this.search&&this.model?.nodes.length){
+      this.overviewSize=overviewSizing(this.model.nodes,viewport);
+    }
     if(resolution.text!==this.rasterResolution.text){
       const visible:Text[]=[], offscreen:Text[]=[];
       for(const {label} of this.views.values())

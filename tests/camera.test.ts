@@ -279,3 +279,12 @@ test("automatic filtered framing follows confirmed results without restarting at
   assert.equal(view.zoomTarget.x,420);
   assert.equal(view.cameraTransition,undefined);
 });
+
+test("large overview fits outer nodes and survives resize below the old zoom floor",()=>{
+  const large={minX:-12000,minY:-8500,maxX:12000,maxY:8500};
+  const view={width:920,height:700};
+  const fit=fitOverviewCamera(large,view,1.25);
+  assert.ok(fit.scale*24000<view.width&&fit.scale*17000<view.height);
+  const state=captureResponsiveCamera(fit,view,large);
+  assert.equal(restoreResponsiveCamera(state,view,large).scale,fit.scale);
+});

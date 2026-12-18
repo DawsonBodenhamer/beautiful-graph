@@ -18,7 +18,7 @@ const nodes=(fixture:Fixture):WorkerNode[]=>fixture.nodes.map(node=>({...node,pr
 const edges=(fixture:Fixture):GraphEdge[]=>fixture.links.map(edge=>({...edge,forward:true,reverse:false,relationship:"cross"}));
 
 test("audited slider defaults convert to exact worker force values",()=>{
-  const converted=toSimulationForces(DEFAULT_FORCES);assert.ok(Math.abs(converted.center-.1)<Number.EPSILON);assert.deepEqual({...converted,center:.1},{center:.1,charge:-1000,link:1,distance:250,aspect:Math.sqrt(1.7)});
+  const converted=toSimulationForces(DEFAULT_FORCES);assert.ok(Math.abs(converted.center-.1)<Number.EPSILON);assert.deepEqual({...converted,center:.1},{center:.1,charge:-1000,link:1,distance:250,aspect:1});
   assert.equal(toSimulationForces({...DEFAULT_FORCES,repel:0}).charge,-1);
 });
 

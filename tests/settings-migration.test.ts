@@ -34,8 +34,8 @@ test("V1 upgrade resets physics, presets, and stored positions while preserving 
 test("V2 settings retain compatible presets and strip dormant force fields",()=>{
   const settings={forces:{center:.2,repel:4,link:.3,distance:120,rootLinkForce:8},forcePresets:{clean:{center:.4,repel:6,link:.5,distance:180},mixed:{center:.6,repel:7,link:.2,distance:90,siblingLinkForce:3}},storedNodeCount:99} as unknown as BeautifulGraphSettings;
   assert.equal(migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES),true);
-  assert.deepEqual(settings.forces,{center:.2,repel:4,link:.3,distance:120,drift:3,aspect:1.7});
-  assert.deepEqual(settings.forcePresets,{clean:{center:.4,repel:6,link:.5,distance:180,drift:3,aspect:1.7},mixed:{center:.6,repel:7,link:.2,distance:90,drift:3,aspect:1.7}});
+  assert.deepEqual(settings.forces,{center:.2,repel:4,link:.3,distance:120,drift:3,aspect:1});
+  assert.deepEqual(settings.forcePresets,{clean:{center:.4,repel:6,link:.5,distance:180,drift:3,aspect:1},mixed:{center:.6,repel:7,link:.2,distance:90,drift:3,aspect:1}});
   assert.equal(settings.storedNodeCount,15);
   assert.equal(migrateV2Settings(settings,V2_SETTINGS_VERSION,DEFAULT_FORCES),false);
 });

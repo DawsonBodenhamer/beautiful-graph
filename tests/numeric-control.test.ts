@@ -20,7 +20,7 @@ test("numeric readouts use scrubbing and editing",()=>{
 test("the shared Display controls default to 50 opacity, 120 shadow and 110 size",()=>{
   const {view}=graphViewHarness();
   const configs=new Map<string,{value:number;resetValue:number;min:number;max:number;onChange:(value:number,final:boolean)=>void}>();
-  const body={createEl:()=>({})};
+  const body={createEl:()=>({}),createDiv:()=>({createSpan(){}})};
   view.createPanel=(_id:string,_title:string,fill:(host:typeof body)=>void)=>fill(body);
   view.numericControl=(_host:unknown,config:{label:string;value:number;resetValue:number;min:number;max:number;onChange:(value:number,final:boolean)=>void})=>{
     configs.set(config.label,config);

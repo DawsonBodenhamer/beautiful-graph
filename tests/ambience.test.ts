@@ -9,8 +9,9 @@ import { DUST_LAYERS, DUST_PROFILES, advanceDustProjection, visitDustField, type
 import { BLUE_NOISE_SIZE, backdropColorAt, createBlueNoiseThresholds, quantizeBackdropColor } from "../src/backdrop.ts";
 
 test("ambience defaults and corrupted partial values normalize additively",()=>{
-  assert.deepEqual([DEFAULT_AMBIENCE.hue,DEFAULT_AMBIENCE.saturation,DEFAULT_AMBIENCE.brightness],[-10,35,22]);
+  assert.deepEqual([DEFAULT_AMBIENCE.hue,DEFAULT_AMBIENCE.saturation,DEFAULT_AMBIENCE.brightness],[-10,35,20]);
   assert.deepEqual(normalizeAmbience(undefined),DEFAULT_AMBIENCE);
+  assert.deepEqual([DEFAULT_AMBIENCE.vignette,DEFAULT_AMBIENCE.speed,DEFAULT_AMBIENCE.count,DEFAULT_AMBIENCE.irregularity,DEFAULT_AMBIENCE.particleSize,DEFAULT_AMBIENCE.dustFade,DEFAULT_AMBIENCE.dustBoost],[.4,1,800,1.2,3,.85,.25]);
   assert.deepEqual(normalizeAmbience({vignette:Number.NaN,brightness:9,hue:-999,saturation:9,speed:Infinity,count:MAX_DUST_COUNT+100,irregularity:4,particleSize:8,dustFade:.35,dustBoost:.65}),{...DEFAULT_AMBIENCE,brightness:9,hue:-180,saturation:9,count:MAX_DUST_COUNT,irregularity:3,particleSize:5,dustFade:.35,dustBoost:.65});
 });
 
