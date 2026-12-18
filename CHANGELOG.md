@@ -5,7 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.2.1] - Unreleased
+## [2.3.0] - 2026-12-18
+
+### Added
+- **Native file types**
+  - Show Obsidian-native non-Markdown files—including PDFs, Canvas, Bases, images, audio, and video—directly on the graph and double-click them to open them in Obsidian.
+  - Toggle individual file types from a row of file-type pills in Display, populated automatically from the file types present in your vault or active folder scope. All supported file types are enabled by default on new installs while preserving existing saved selections.
+- **Automatic folder groups**
+  - Automatically create Groups for populated top-level folders on first use and keep them updated as folders are added, moved, or removed without overwriting custom colors, icons, or manual groups. **Analyze and auto group** remains available to reset automatic groups to the selected palette.
+
+### Changed
+- **Large-vault responsiveness**
+  - Improved responsiveness, hover and pin smoothness, and frame pacing on very large vaults without reducing visual quality.
+  - Coalesced background vault indexing updates so opening or editing files no longer triggers repeated full graph rebuilds.
+- **Adaptive full-graph node sizing**
+  - Automatically adapts node sizes across the full graph based on vault size, density, and hub distribution so sparse vaults are easier to read and dense vaults stay uncluttered.
+  - Changed **Node Size** in Display to a multiplier with a neutral `1.0` default while migrating existing custom values and presets so saved graphs keep their appearance.
+  - Group and root index nodes now match the size of the largest ordinary hub node.
+- **Palette and default settings**
+  - Updated **Beautiful Default** to use a consistent high-contrast color sequence independent of folder names, with updated neutral colors for **Everything Else** and **Root**, while preserving saved custom colors.
+  - Updated fresh defaults for **Horizontal Stretch** (`1.0`), **Link Size** (`1.5`), and **Ambience** (**Brightness** `20`, **Particle Size** `3`). Existing saved settings and presets are preserved.
+
+### Fixed
+- **Double-clicking under load**
+  - Fixed missed double-clicks when opening notes or attachments while the graph is moving or under heavy load, ensuring clicks reliably open the intended file.
+
 ---
 
 ## [2.2.0] - 2026-12-12
